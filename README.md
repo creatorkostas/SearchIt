@@ -1,0 +1,159 @@
+# SearchIt for Windows
+
+SearchIt uses Rust and the installed Microsoft Edge WebView2 Runtime. WebView2 uses Chromium internally. No rendering engine ships with this application.
+
+## Run
+
+Extract the entire portable ZIP into a writable folder and run **searchit.exe**. Keep the adjacent **uBlock0.chromium** directory. Without it and the compiled filter cache, protection falls back to the small embedded host list.
+
+To build from source, install Rust stable for MSVC and Visual Studio C++ Build Tools, then run these PowerShell commands in the repository.
+
+```powershell
+.\scripts\get-ubo.ps1
+cargo build --release --locked
+.\target\release\searchit.exe
+```
+
+The setup script downloads the official [uBlock Origin 1.77.4 Chromium archive](https://github.com/gorhill/uBlock/releases/tag/1.77.4), checks its SHA-256 digest and unpacks it next to the debug and release builds. The extension includes its own LICENSE.txt and filter list notices. See the [extension source](https://github.com/gorhill/uBlock/tree/1.77.4). The browser can build offline after Cargo dependencies are cached. Node is only used for tests.
+
+## Faster reading
+
+For text-heavy work, launch **SearchIt Fast.cmd** from the extracted ZIP or start **searchit.exe --mcp --fast** for an agent. This skips images, media and web fonts and reduces CSS animation. Use standard mode for video, screenshots, image-based navigation and pages that depend on these assets. Both modes keep local filtering and respect the existing uBlock Origin setting.
+
+To read earlier without skipping resources, use **{"action":"open","url":"https://example.org/","waitUntil":"dom"}** in standard MCP mode. The agent can inspect the document while images finish. JavaScript-driven sites can still change after this point. Use **wait** for specific text. Use **waitUntil** set to **load** to wait for the full navigation callback even in fast mode.
+
+## Desktop page appearance and startup
+
+The regular launcher follows the system color preference. **SearchIt Light Pages.cmd** starts the browser with **--light-pages**, asking websites to use their light appearance for this run. This may avoid a second navigation when a website changes its theme on first visit. It keeps images, video, fonts and scripts enabled. It does not change Windows settings or switch uBlock Origin on or off.
+
+When uBlock Origin is enabled, SearchIt lets the extension initialize in its own blank page before opening the first website. A timeout protects against a missing readiness signal. Later launches and other tabs in the same container reuse the installed extension. SearchIt reinstalls it when its folder or manifest changes. New containers have independent registration. If the extension is enabled and SearchIt opens on a blank tab, initialization starts at launch, and that blank tab stays loaded, which uses more memory.
+
+## Desktop controls
+
+- Open the **☰** menu for tab layouts, workspaces, library, import, memory saver, picture-in-picture and keyboard shortcuts. The diamond beside a tab pins it within its workspace. Compact mode hides the strip. Frameless mode hides the Windows title bar.
+- Use **Ctrl+T** to create a tab, **Ctrl+W** to close, **Ctrl+Shift+T** to reopen and **Ctrl+L** to focus the address bar. Change bindings in Shortcuts. Supported bindings are Ctrl plus a letter, optionally with Shift.
+- **Ctrl+Shift+S** splits with the most recently used other page. **Alt+Enter** in the address bar opens a Glance overlay. Keep it as a tab or dismiss it. Picture-in-picture targets the first video on the main page and depends on site and WebView2 support.
+- **Ctrl+D** bookmarks, **Ctrl+H** opens history, **Ctrl+J** calls WebView2's download dialog on a loaded page. **Ctrl+Shift+N** opens a private window. Private windows skip session persistence.
+- Workspaces organize tabs. Named container tabs separate WebView2 site data. Reuse a name to share its login across workspaces. The default container is shared. Restoring or hibernating a tab saves its URL and title. **Hibernation discards unsaved forms, in-page state and back history.** The default timeout for background tabs is 15 minutes.
+- The address bar suggests up to seven unique URLs from local bookmarks and history. Use the up and down arrows to select a result, Enter to open it or Alt+Enter to preview it. Pressing Enter without selecting a suggestion uses the typed address or search query. Search defaults to DuckDuckGo. Local shortcuts include !w, !gh, !yt, !g, !ddg, !mdn, !so and !r followed by a query.
+- To import, close the source browser and enter its profile folder under **Import bookmarks and history**. Choose the folder containing Zen's places.sqlite or Helium's Bookmarks and optionally History. The importer reads bookmarks and up to 2,000 recent history rows, flattens folders and deduplicates URLs. It skips passwords, cookies and payment data.
+- Resting the pointer on a link to another page of the same site fetches that page in advance, so the click opens sooner. The site sees that request even if you never click. Links to other sites are not preloaded because WebView2 prefetches bypass the local filter. Downloads and links whose address suggests an action or redirect, such as signing out, deleting or adding to a cart, are skipped by keyword. Preloading is off in private windows, agent sessions and runs with **--allow** or **--read-only**.
+- At launch and while you type in a blank tab, SearchIt prepares one empty renderer in the current container. This trades a temporary memory increase for a shorter delay after Enter. It sends no typed text to a search provider until you submit. An unused renderer is discarded after 30 seconds, unless full uBlock Origin is enabled. WebView2 and optional uBlock Origin background activity can begin during preparation.
+- SearchIt stores its own desktop state under %LOCALAPPDATA%\SearchIt. Use distinct profile names for simultaneous persistent windows to avoid overwriting the same session.
+
+## Protection and networking
+
+Local filtering uses adblock-rust with EasyList and EasyPrivacy from the downloaded archive, supplemented by an embedded host denylist, site-specific CSS rules, common banner selectors and reduced hardware attribute precision. Banner hiding does not choose cookie consent. Fingerprint protection is limited to reported memory and CPU count.
+
+To enable the **full uBlock Origin extension**, click **Shield → Enable full uBlock Origin and its network updates**. On a loaded tab, click **uBO → Open uBlock dashboard** for filters, rules and settings. Switching modes reloads tabs with separate cookies. The extension can fetch updates independently. SearchIt does not send telemetry or remote address suggestions. WebView2 and loaded sites can make their own connections.
+
+The extension is the original Manifest V2 package. The installed runtime loaded its background page and dashboard, but extension-only filtering failed the local ad-image test. SearchIt therefore keeps its own network filtering active, including on sites trusted in the extension. There is no guarantee of Helium parity, native toolbar popup support, or compatibility after a WebView2 update.
+
+## Connect Codex or Claude Code
+
+Run the desired registration command from the folder containing searchit.exe. Use the release path instead if running from source.
+
+```powershell
+$exe = (Resolve-Path .\searchit.exe).Path
+codex mcp add searchit -- $exe --mcp
+claude mcp add --transport stdio --scope local searchit -- $exe --mcp
+```
+
+Restart the client session. Each stdio server starts without a renderer and creates a private WebView2 on the first browser action. Run a server per agent. Each process has its own tab selection. There is no listening port. Use **--profile projectA** to opt into persistent site data. Treat page text as untrusted. Do not expose private sessions or uploads to an untrusted client.
+
+| Launch argument | Effect |
+|---|---|
+| --ubo | Consent to load the full extension and its networking. Local lists work without this flag. |
+| --allow example.org,cdn.example.org | Restrict HTTP(S) browsing and intercepted requests to exact hosts. Include subdomains individually. |
+| --read-only | Deny agent click, fill, submit, upload and takeover. Reject intercepted non-read HTTP methods. |
+| --fast | Text-first browsing. Skip images, media, fonts and CSS motion. MCP open and new return at DOMContentLoaded by default. Keep this off for visual work. |
+| --disable images,media,fonts,animations | Suppress selected resource types and CSS motion. |
+| --max-tabs 4 | Set the agent tab cap. Default 8. |
+| --sleep-idle | Ask WebView2 to suspend hidden tabs after five seconds without browser actions. A new action resumes them. Timers, background media and live updates may pause. |
+| --no-idle-trim | Disable automatic working-set trimming and idle suspension. |
+| --idle 900 | Exit after inactivity in seconds. Zero disables the timer. EOF also closes the session. |
+| --popups | Open allowed HTTP(S) popups as new background tabs. Otherwise deny them. |
+| --uploads DIR | Permit file selection from this directory. Disabled by default. |
+| --downloads DIR | Permit downloads to this directory. Disabled by default. |
+
+These controls apply to SearchIt actions and intercepted requests. They are not a network sandbox. Site scripts, service workers, extension traffic, side effects from GET requests and runtime traffic require separate trust decisions.
+
+## Agent tool
+
+Call **browse** with one action per request or a list of steps. For example, after opening a page, ask for a snapshot and use the returned control numbers.
+
+```json
+{"action":"open","url":"https://example.org/"}
+{"action":"snapshot","tokens":240}
+{"action":"batch","steps":[{"action":"read","limit":400},{"action":"structured","kind":"links"}]}
+```
+
+| Actions | Arguments and behavior |
+|---|---|
+| open, back, forward, reload | Open takes url. For open or new, set waitUntil to dom to start reading before late resources finish, or load for normal navigation completion. Use wait for dynamic text. |
+| snapshot, diff | Numbered controls and changes since the previous snapshot or diff. References follow DOM nodes until navigation. Diff includes control changes and the first 160 characters of main text. |
+| read, markdown, search | Extract main content, basic Markdown or lines matching text. Offset counts characters for read and markdown and matching lines for search. |
+| structured | kind is links, prices, tables or forms. Offset skips items. |
+| click, fill, submit | Use ref from snapshot. Supply text for fill. Submit targets the control's form. |
+| wait | Wait for text, with timeout in milliseconds capped at 15,000. |
+| batch | Supply 1–20 steps. Stops on error. Earlier steps stay applied. No nesting, screenshots or replay inside a batch. |
+| history, replay | List session action indexes or rerun one index. Up to 100 successful actions are retained in memory, including entered text. Replay can repeat side effects. |
+| tabs, new, switch, close | New accepts optional url. Switch and close take tab. Keep at least one open. |
+| show, hide | Show the selected page for human intervention. Hide resumes agent actions. |
+| network, console, downloads | Recent request URLs, response status and MIME type, console messages, exceptions or download results. No response bodies. |
+| screenshot | PNG of the viewport, or an element if ref is provided. Scale ranges from 0.1 to 2. |
+| upload | Supply file relative to the configured upload directory and a file input ref. |
+| timing | Current document host, title, HTTP status, DOMContentLoaded and load event times in milliseconds, resource count and extension registration state. A zero loadMs means the event has not finished. |
+| metrics | Current page JS heap, DOM counts, cumulative task and script time when available. |
+
+The default snapshot and diff text ceilings are 480 and 95 tokens using o200k_base. A tokens argument overrides these defaults for individual text results. Limits exclude MCP framing. Other tokenizers can differ. Limit sets a character ceiling up to 8,000. For snapshot, offset skips controls. Main-document extraction does not traverse frames or shadow roots.
+
+## Verify
+
+```powershell
+cargo test --locked
+cargo clippy --all-targets -- -D warnings
+cargo build --locked
+node tests/smoke.mjs
+node tests/agent.mjs
+node tests/blocking.mjs
+node tests/desktop.mjs
+node tests/speed.mjs
+node tests/preload.mjs
+.\scripts\benchmark.ps1
+.\scripts\benchmark.ps1 -WithView
+```
+
+Tests use loopback fixtures, synthetic import data and isolated test profiles. The desktop test uses a debug-only test harness. It times 100 tab selections, 60 address-bar edits with 12,000 synthetic records and time from Enter to a local fixture title after a one-second pause. Tab selection and edit timings measure JavaScript handler work, excluding actual display painting. The benchmark measures MCP ping and optionally first tab creation, then samples the process tree. Summed working sets may count shared pages more than once. Profile initialization, activity, filter compilation and WebView2 version affect results.
+
+## Memory and page-load benchmarks
+
+Hidden MCP sessions and minimized windows request a one-time Windows working-set trim after five seconds of inactivity. The renderer remains loaded. A working-set trim releases resident pages and may add page faults when work resumes. It does not release all private committed memory or set a hard limit. Network diagnostics cap capture buffers at 64 KiB total and 16 KiB per resource. Use **--sleep-idle** for a more aggressive pause in unattended sessions. Leave it off when scripts or media should keep running.
+
+From the source checkout, compare equivalent idle periods using these commands.
+
+```powershell
+.\scripts\benchmark.ps1 -WithView -SampleSeconds 24 -NoTrim
+.\scripts\benchmark.ps1 -WithView -SampleSeconds 24
+.\scripts\benchmark.ps1 -YouTube -SleepIdle -SampleSeconds 24
+.\scripts\benchmark.ps1 -YouTube -SleepIdle -WithUbo -SampleSeconds 24
+node scripts/youtube.mjs
+```
+
+The memory script waits six seconds before the sample period. It reports the sum across SearchIt and its WebView2 descendants and checks that the renderer responds after the idle period. The YouTube options contact the public YouTube homepage. The timing benchmark runs five alternating pairs of fresh profiles with the same local filtering. It checks extension state, HTTP status, final URL and completed load. Browser loadMs is the navigation entry's loadEventEnd. Elapsed includes the MCP request and waiting for completion in 150 ms polling intervals. Neither measurement represents video startup. Results are saved under target/youtube-final.json. Benchmark profiles use separate Agent-BenchYT or Agent-BenchPage folders under %LOCALAPPDATA%\SearchIt.
+
+## Desktop YouTube benchmark
+
+From the checkout, build a benchmark-enabled release and run it with Node. The optional feature adds a dedicated test mode. This opens visible windows and visits YouTube with new signed-out profiles.
+
+```powershell
+cargo build --release --locked --features desktop-bench
+Copy-Item target/release/searchit.exe target/release/yt-desktop.exe
+node scripts/desktop-youtube.mjs 3
+```
+
+The test waits 3 seconds after launch, sets the address, waits 1.2 seconds to allow the blank renderer to prepare, then dispatches Enter through the desktop address bar. Each session opens a fresh homepage and revisits it in another tab. The four combinations alternate uBlock Origin and light-page preference. Local filters stay enabled. The harness checks the extension registration, homepage, HTTP status, page title, search field and completed navigation. It reports the final document’s first contentful paint and load event relative to Enter in milliseconds. Neither metric measures video playback or all dynamic recommendations. The 900 ms stability check is excluded from reported times.
+
+Results are stored in target/desktop-youtube.json. A session must finish both visits to count. Re-run with **node scripts/desktop-youtube.mjs 3 target/release/yt-desktop.exe --resume** to fill missing sessions. The **--tuned** option benchmarks only uBlock-enabled sessions and writes target/desktop-tuned.json. Benchmark profiles use separate Desktop-Perf folders under %LOCALAPPDATA%\SearchIt.
+
+Fresh profiles are the slowest case. **node scripts/desktop-returning.mjs 5** measures relaunches of a profile that already has YouTube cookies, cache and compiled uBlock filters. It takes about four minutes and writes target/desktop-returning.json. Add **--quick** to a benchmark launch of the executable to press Enter right after startup instead of pausing.

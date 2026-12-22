@@ -1,0 +1,374 @@
+<!doctype html><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline';style-src 'unsafe-inline'">
+<title>SearchIt</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f7fa;color:#172524;font:14px "Segoe UI",sans-serif;overflow:hidden}
+header,nav,footer,.row{display:flex;align-items:center;gap:5px}
+header{height:50px;padding:8px;background:#fff;border-bottom:1px solid #dfe4e9}
+button,select,input{font:inherit;border:0;border-radius:7px;background:transparent;color:inherit;padding:7px 10px;min-width:0}
+button,select{cursor:pointer;white-space:nowrap}button:hover,select:hover,.tab:hover{background:#e2e8ef}
+button:focus-visible,input:focus,select:focus{outline:2px solid #178474}header button{font-size:17px}
+input,select{background:#eef1f5}#address{flex:1;padding-left:14px}
+#shield{font-size:12px;color:#116857;font-weight:600}
+aside{position:absolute;top:50px;left:0;bottom:0;width:224px;background:#edf0f4;padding:10px;display:flex;flex-direction:column;gap:8px}
+strong{font-size:16px;letter-spacing:-.4px}small{color:#647075}
+#tabs{flex:1;overflow:auto}.tab{border-radius:8px;display:flex;align-items:center;gap:2px;margin:3px 0}
+.tab.active{background:white;box-shadow:0 1px 3px #1628261a}.tab button{padding:7px 5px}
+.grow{flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#top{overflow-x:auto;background:#edf0f4;padding:0 6px;height:40px}#top .tab{min-width:132px;max-width:225px}
+#home{position:absolute;top:37%;left:25%;right:12%;text-align:center}
+h1{font-size:42px;letter-spacing:-2px;margin:0 0 10px}h2{font-size:19px;margin:0 0 16px}
+#panel{position:absolute;top:60px;left:50%;transform:translateX(-50%);background:white;box-shadow:0 12px 50px #17333620;border:1px solid #dae1e6;border-radius:16px;padding:20px;width:min(680px,95vw);max-height:calc(100vh - 75px);overflow:auto}
+[hidden]{display:none!important}.primary{background:#126e60;color:white}.primary:hover{background:#10594d}
+#panel .row{padding:5px 0}#panel .row button:first-child{text-align:left}#panel input{min-width:96px}
+#glance{position:absolute;right:5%;top:75px;width:65%;background:#193431;color:white;height:40px;padding:4px 10px;border-radius:10px 10px 0 0}
+#glance button:hover{background:#34514d}#notice{color:#a73524}#close{color:#a73524}
+</style>
+<header>
+<button id="menu" title="Workspace and settings">☰</button>
+<button id="plus" title="New tab">＋</button>
+<button data-nav="back" title="Back">←</button><button data-nav="forward" title="Forward">→</button><button data-nav="reload" title="Reload">↻</button>
+<input id="address" placeholder="Search or enter an address" aria-label="Address" autocomplete="off">
+<button id="star" title="Bookmark">☆</button><button id="shield" title="Open uBlock Origin dashboard">Shield</button>
+<button id="split" title="Split with recent tab">◫</button><button id="peek" title="Glance">◩</button>
+<button id="more" title="Library and settings">•••</button>
+<nav id="frame" hidden><button id="min">−</button><button id="max">□</button><button id="close">×</button></nav>
+</header>
+<nav id="top" hidden></nav>
+<aside id="side">
+<div class="row"><strong class="grow">SearchIt</strong><small id="mode"></small></div>
+<div class="row"><select id="workspace" class="grow" aria-label="Workspace"></select><button id="addspace" title="New workspace">＋</button></div>
+<button class="primary" id="new">＋ New tab</button>
+<div id="tabs"></div>
+<button id="container">＋ Container tab</button>
+<footer><button id="library">Bookmarks</button><button id="history">History</button></footer>
+</aside>
+<div id="home"><h1>SearchIt</h1><p>Enter an address above or use a local shortcut.</p><small>!w Wikipedia　 !gh GitHub　 !yt YouTube　 !g Google</small><p id="notice"></p></div>
+<div id="glance" class="row" hidden><span class="grow">Glance</span><button id="keep">Keep tab</button><button id="dismiss">Close</button></div>
+<section id="panel" hidden></section>
+<script>
+const $=id=>document.getElementById(id)
+const send=(op,data={})=>window.ipc.postMessage(JSON.stringify({op,...data}))
+const panel=$('panel'), address=$('address')
+const defaults={New:'T',Close:'W',Address:'L',Bookmark:'D',History:'H',Downloads:'J',Private:'Shift+N',Compact:'Shift+B',Split:'Shift+S',Glance:'Shift+G',Reopen:'Shift+T',Next:'Shift+K'}
+let state={tabs:[],active:0,space:'Home',spaces:['Home'],bookmarks:[],history:[],keys:{...defaults},layout:'vertical',minutes:15,frame:false}
+let next=0,secondary=0,peek=null,privateMode=false,closed=[],living=new Set(),timer
+const active=()=>state.tabs.find(t=>t.id===state.active)
+const local=()=>state.tabs.filter(t=>t.space===state.space)
+const save=()=>{if(privateMode)return;clearTimeout(timer);timer=setTimeout(()=>send('save',{state}),100)}
+function node(tag,text,cls=''){let e=document.createElement(tag);e.className=cls;e.textContent=text;return e}
+function btn(text,fn,cls=''){let e=node('button',text,cls);e.onclick=fn;return e}
+function row(...children){const e=node('div','','row');e.append(...children);return e}
+function urlFor(raw){
+ const q=raw.trim()
+ const bangs={w:'https://en.wikipedia.org/wiki/Special:Search?search=',gh:'https://github.com/search?q=',yt:'https://www.youtube.com/results?search_query=',g:'https://www.google.com/search?q=',ddg:'https://duckduckgo.com/?q=',mdn:'https://developer.mozilla.org/en-US/search?q=',so:'https://stackoverflow.com/search?q=',r:'https://www.reddit.com/search/?q='}
+ const m=q.match(/^!(\w+)\s+(.+)/)
+ if(m&&Object.hasOwn(bangs,m[1]))return bangs[m[1]]+encodeURIComponent(m[2])
+ if(/^https?:\/\//i.test(q))return q
+ if(/^(localhost|127\.0\.0\.1)(:|\/|$)/.test(q))return 'http://'+q
+ if(/^[^\s/:]+\.[^\s]+$/.test(q))return 'https://'+q
+ return 'https://duckduckgo.com/?q='+encodeURIComponent(q)
+}
+let previousLayout
+function layout(){
+ const visible=[],x=state.layout==='vertical'?224:0,y=state.layout==='horizontal'?90:50,w=innerWidth-x,h=innerHeight-y
+ const put=(t,x,y,w,h)=>{
+ if(!t?.url)return
+ living.add(t.id)
+ visible.push({id:t.id,container:t.container,url:t.url,x,y,w,h})
+ }
+ if(panel.hidden){
+ const other=local().find(t=>t.id===secondary)
+ put(active(),x,y,other?w/2-2:w,h)
+ if(other)put(other,x+w/2+2,y,w/2-2,h)
+ if(peek)put(peek,innerWidth*.30,115,innerWidth*.65,innerHeight-150)
+ }
+ const geometry=JSON.stringify(visible.map(({id,x,y,w,h})=>[id,x,y,w,h]))
+ if(geometry===previousLayout)return
+ previousLayout=geometry
+ send('layout',{visible})
+}
+const tabRows=new Map()
+let spaceKey
+function render(){
+ const t=active()
+ $('side').hidden=state.layout!=='vertical';$('top').hidden=state.layout!=='horizontal'
+ $('frame').hidden=!state.frame
+ $('workspace').replaceChildren(...state.spaces.map(s=>new Option(s,s,false,s===state.space)))
+ $('home').hidden=!!t?.url
+ $('mode').textContent=privateMode?'Private':t?.container==='default'?'':t?.container
+ $('star').textContent=state.bookmarks.some(b=>b[1]===t?.url)?'★':'☆'
+ $('shield').textContent=t?.ubo?'uBO':'Shield'
+ $('glance').hidden=!peek
+ if(document.activeElement!==address)address.value=t?.url||''
+ const strip=$(state.layout==='horizontal'?'top':'tabs')
+ const ordered=local().sort((a,b)=>Number(b.pin)-Number(a.pin))
+ const keep=new Set(ordered)
+ for(const [tab,r] of tabRows)if(!keep.has(tab)){r.remove();tabRows.delete(tab)}
+ ordered.forEach((tab,i)=>{
+   let r=tabRows.get(tab)
+   if(!r){
+     r=node('div','','tab')
+     r.append(btn('',()=>{tab.pin=!tab.pin;render()}),btn('',()=>select(tab.id),'grow'),btn('×',()=>closeTab(tab.id)))
+     tabRows.set(tab,r)
+   }
+   r.classList.toggle('active',tab===t)
+   const pin=r.firstElementChild,title=pin.nextElementSibling
+   const label=(tab.sleep?'◌ ':'')+(tab.title||tab.url||'New tab')
+   const hint=tab.container+' · '+tab.url
+   if(title.textContent!==label)title.textContent=label
+   if(title.title!==hint)title.title=hint
+   const mark=tab.pin?'◆':'◇'
+   if(pin.textContent!==mark)pin.textContent=mark
+   if(strip.children[i]!==r)strip.insertBefore(r,strip.children[i]||null)
+ }) 
+ layout();save()
+}
+function drop(id){previousLayout=null;send('drop',{id});living.delete(id)}
+function dismiss(){if(peek)drop(peek.id);peek=null;$('glance').hidden=true}
+function select(id){
+ dismiss();panel.hidden=true;address.blur()
+ if(secondary===id)secondary=state.active
+ state.active=id;const t=active();t.used=Date.now();t.sleep=false;state.space=t.space
+ render()
+}
+function fresh(url='',container=active()?.container||'default'){
+ const id=++next
+ state.tabs.push({id,url,container,space:state.space,pin:false})
+ select(id)
+ if(!url)focusAddress()
+}
+function closeTab(id){
+ const t=state.tabs.find(t=>t.id===id)
+ if(!t)return
+ closed.unshift(t);closed.length=Math.min(20,closed.length)
+ drop(id);state.tabs=state.tabs.filter(t=>t!==undefined&&t.id!==id)
+ if(secondary===id)secondary=0
+ if(id===state.active){secondary=0;const next=local().sort((a,b)=>b.used-a.used)[0];if(next)select(next.id);else fresh()}
+ else render()
+}
+function open(url){
+ const t=active(),live=living.has(t.id)
+ if(live)send('open',{id:t.id,url})
+ t.url=url;t.title='';t.sleep=false;panel.hidden=true;address.blur();dismiss();render()
+}
+function focusAddress(){send('focus');address.focus();address.select()}
+function hide(){panel.hidden=true;render()}
+function show(title,...items){
+ delete panel.dataset.suggest
+ dismiss();panel.hidden=false
+ panel.replaceChildren(row(node('h2',title,'grow'),btn('×',hide)),...items)
+ layout();send('focus')
+}
+function ask(title,fn,placeholder=''){
+ const e=node('input','','grow');e.placeholder=placeholder
+ const submit=()=>{if(e.value.trim())fn(e.value.trim())}
+ e.onkeydown=ev=>{if(ev.key==='Enter')submit()}
+ show(title,row(e,btn('Continue',submit,'primary')));e.focus()
+}
+function space(name){
+ if(!state.spaces.includes(name))state.spaces.push(name)
+ state.space=name;secondary=0
+ if(local().length)select(local()[0].id);else fresh('','default')
+}
+function bookmark(){
+ const t=active();if(!t.url)return
+ const i=state.bookmarks.findIndex(b=>b[1]===t.url)
+ if(i<0)state.bookmarks.unshift([t.title||t.url,t.url]);else state.bookmarks.splice(i,1)
+ render()
+}
+function library(key){
+ const entries=state[key]
+ show(key==='history'?'History':'Bookmarks',...entries.map(([title,url],i)=>row(btn(title+'   ·   '+url,()=>open(url),'grow'),btn('Glance',()=>glance(url)),btn('×',()=>{entries.splice(i,1);save();library(key)}))))
+}
+function glance(url){
+ dismiss();peek={id:++next,url,container:active().container,space:state.space,pin:false}
+ panel.hidden=true;render()
+}
+function split(){
+ if(secondary){secondary=0;render();return}
+ const others=local().filter(t=>t!==active()&&t.url).sort((a,b)=>b.used-a.used)
+ if(others.length){secondary=others[0].id;others[0].sleep=false;hide()}
+ else ask('Split with a website',s=>{const first=state.active;fresh(urlFor(s));secondary=first;render()})
+}
+function hibernate(t){drop(t.id);t.sleep=true;t.ubo=false}
+function shortcuts(){
+ const inputs=Object.entries(state.keys).map(([name,value])=>{
+ const input=node('input');input.value=value
+ input.onchange=()=>{const key=input.value.trim().replace(/^shift\+/i,'Shift+').replace(/[a-z]$/,c=>c.toUpperCase())
+ if(!/^(Shift\+)?[A-Z]$/.test(key)||Object.values(state.keys).includes(key))input.value=state.keys[name]
+ else{state.keys[name]=key;send('keys',{keys:Object.values(state.keys)});save()}}
+ return row(node('span',name,'grow'),node('small','Ctrl +'),input)
+ })
+ show('Keyboard shortcuts',...inputs)
+}
+const nav=op=>send(op,{id:state.active})
+const actions={New:()=>fresh(),Close:()=>closeTab(state.active),Address:focusAddress,Bookmark:bookmark,History:()=>library('history'),Downloads:()=>{hide();nav('downloads')},Private:()=>send('private'),Compact:()=>{state.layout=state.layout==='compact'?'vertical':'compact';hide()},Split:split,Glance:()=>ask('Glance',s=>glance(urlFor(s)),'URL or search'),Reopen:()=>{const t=closed.shift();if(t){state.tabs.push(t);select(t.id)}},Next:()=>{const tabs=local();select(tabs[(tabs.indexOf(active())+1)%tabs.length].id)}}
+function protection(){
+ show('Protection',node('p','Local EasyList and EasyPrivacy filtering stays on. Full uBlock Origin may contact filter servers for updates. Switching reloads tabs in a separate cookie profile. Save any edits first.'),
+ btn(state.extension?'Switch to local filtering only':'Enable full uBlock Origin and its network updates',()=>{
+ state.extension=!state.extension
+ previousLayout=null;living.clear()
+ for(const t of state.tabs)t.ubo=false
+ send('consent',{enabled:state.extension});hide()
+ warmId=null;prepareBlank(true)
+ },'primary'),...(state.extension&&active().url?[btn('Open uBlock dashboard',()=>{hide();nav('ubo')})]:[]))
+}
+function menu(){
+ const add=()=>ask('New workspace',space)
+ show('SearchIt',
+ row(btn('Vertical',()=>{state.layout='vertical';hide()}),btn('Horizontal',()=>{state.layout='horizontal';hide()}),btn('Compact',actions.Compact),btn('Frameless',()=>{state.frame=!state.frame;send('frame',{hide:state.frame});hide()})),
+ row(btn('Protection',protection),btn('Bookmarks',()=>library('bookmarks')),btn('History',actions.History),btn('Downloads',actions.Downloads),btn('Private window',actions.Private)),
+ row(btn('Split',split),btn('Glance',actions.Glance),btn('Picture in picture',()=>{hide();nav('pip')}),btn('Shortcuts',shortcuts)),
+ row(btn('Import bookmarks and history',()=>ask('Zen or Helium profile folder',path=>send('import',{path}),'Full path to profile folder')),btn('Memory saver · '+state.minutes+' min',()=>ask('Hibernate background tabs after minutes',v=>{if(+v>=1&&+v<=1440){state.minutes=+v;hide()}}))),
+ row(btn('New workspace',add),btn('Container tab',$('container').onclick),btn('Reopen closed tab',actions.Reopen)),
+ row(...state.spaces.map(s=>btn(s,()=>space(s),s===state.space?'primary':''))),
+ ...local().map(t=>row(btn(t.title||t.url||'New tab',()=>select(t.id),'grow'),node('small',t.container),...(t!==active()?[btn(t.sleep?'Wake':'Hibernate',()=>{if(t.sleep)select(t.id);else{if(t.id===secondary)secondary=0;hibernate(t);menu()}})]:[]))))
+}
+$('new').onclick=$('plus').onclick=actions.New
+$('addspace').onclick=()=>ask('New workspace',space)
+$('workspace').onchange=e=>space(e.target.value)
+$('container').onclick=()=>ask('Container name',name=>{if(/^[a-zA-Z0-9_-]{1,64}$/.test(name))fresh('',name);else show('Use letters, numbers, - or _')})
+$('library').onclick=()=>library('bookmarks')
+$('history').onclick=actions.History
+$('menu').onclick=$('more').onclick=menu
+$('shield').onclick=protection
+$('star').onclick=bookmark
+$('split').onclick=split
+$('peek').onclick=actions.Glance
+$('dismiss').onclick=()=>{dismiss();render()}
+$('keep').onclick=()=>{const t=peek;peek=null;state.tabs.push(t);select(t.id)}
+$('min').onclick=()=>send('minimize')
+$('max').onclick=()=>send('maximize')
+$('close').onclick=()=>send('exit')
+for(const b of document.querySelectorAll('[data-nav]'))b.onclick=()=>nav(b.dataset.nav)
+address.onfocus=()=>address.select()
+const searchText=new WeakMap()
+let warmId, warming, warmTimer, expireTimer, suggestions=[], selected=-1
+function prepareBlank(now=false){
+ const t=active()
+ if(!t||t.url||warmId===t.id||warming===t.id||(!now&&!address.value.trim()))return
+ warming=t.id
+ clearTimeout(warmTimer)
+ const id=t.id
+ warmTimer=setTimeout(()=>{
+   warming=null
+   if(active()!==t||t.url||(!now&&(document.activeElement!==address||!address.value.trim())))return
+   // Prepare before discarding so a running uBO keeps a live tab.
+   const old=warmId
+   warmId=id
+   send('prepare',{id,container:t.container})
+   if(old)send('discard',{id:old})
+   clearTimeout(expireTimer)
+   if(state.extension)return // uBO takes seconds to restart, so keep it loaded
+   expireTimer=setTimeout(()=>{send('discard',{id});warmId=null},30000)
+ },now?0:75)
+}
+function matches(q){
+ const results=[],seen=new Set()
+ if(!q)return results
+ for(const list of [state.bookmarks,state.history]){
+   for(const entry of list){
+     let key=searchText.get(entry)
+     if(key===undefined){key=entry.join(' ').toLowerCase();searchText.set(entry,key)}
+     if(!key.includes(q)||seen.has(entry[1]))continue
+     results.push(entry);seen.add(entry[1])
+     if(results.length===7)return results
+   }
+ }
+ return results
+}
+address.onkeydown=e=>{
+ if(e.isComposing)return
+ const choosing=!panel.hidden && panel.dataset.suggest==='yes' && suggestions.length
+ if(choosing && (e.key==='ArrowDown'||e.key==='ArrowUp')){
+   e.preventDefault()
+   const count=suggestions.length
+   selected=selected<0?(e.key==='ArrowDown'?0:count-1):(selected+(e.key==='ArrowDown'?1:-1)+count)%count
+   panel.querySelectorAll('.suggestion').forEach((el,i)=>el.classList.toggle('primary',i===selected))
+   return
+ }
+ if(e.key==='Enter'&&address.value.trim()){
+   const url=choosing && selected>=0?suggestions[selected][1]:urlFor(address.value)
+   if(e.altKey)glance(url);else open(url)
+ }
+}
+address.oninput=()=>{
+ prepareBlank()
+ suggestions=matches(address.value.trim().toLowerCase())
+ selected=-1
+ if(!suggestions.length){
+   if(!panel.hidden){panel.hidden=true;layout()}
+   return
+ }
+ const showing=!panel.hidden && panel.dataset.suggest==='yes'
+ const rows=suggestions.map(([t,u])=>row(btn(t+' · '+u,()=>open(u),'grow suggestion'),btn('Glance',()=>glance(u))))
+ if(showing)panel.replaceChildren(panel.firstElementChild,...rows)
+ else{
+   show('Suggestions',...rows)
+   panel.dataset.suggest='yes'
+   address.focus()
+ }
+} 
+window.onkeydown=e=>{if(e.key==='Escape'){dismiss();address.blur();hide()}}
+window.onresize=()=>{if(active())layout()}
+window.receive=([type,i,value,flag])=>{
+ if(type==='init'){
+ if(i)state={...state,...i}
+ if(flag)state.extension=true
+ send("consent",{enabled:!!state.extension})
+ for(const t of state.tabs)t.ubo=false
+ privateMode=value
+ next=Math.max(0,...state.tabs.map(t=>t.id))
+ send('keys',{keys:Object.values(state.keys)})
+ send('frame',{hide:state.frame})
+ if(!active())fresh();else select(state.active)
+ prepareBlank(true)
+ return
+ }
+ if(type==='key'){const name=Object.keys(state.keys).find(k=>state.keys[k]===i);actions[name]?.();return}
+ if(type==='error'){show('SearchIt',node('p',i));return}
+ if(type==='import'){
+ for(const k of ['bookmarks','history']){
+ const seen=new Set(state[k].map(b=>b[1]))
+ for(const b of i[k])if(!seen.has(b[1])){state[k].push(b);seen.add(b[1])}
+ }
+ save();show('Import complete',node('p',i.bookmarks.length+' bookmarks and '+i.history.length+' history entries read.'));return
+ }
+ const t=peek?.id===i?peek:state.tabs.find(t=>t.id===i)
+ if(!t)return
+ if(type==='popup'){fresh(value,t.container);return}
+ if(type==='extension'){
+   t.ubo=value
+   if(t===active())$('shield').textContent=value?'uBO':'Shield'
+   return
+ }
+ if(type==='title'){
+   if(!t.url||t.title===value)return
+   t.title=value
+   const r=tabRows.get(t)
+   if(r)r.children[1].textContent=value||t.url
+   save()
+   return
+ }
+ if(type==='loaded'){
+ if(/^https?:\/\//i.test(value)){
+ t.url=value
+ state.history=[[t.title||value,value],...state.history.filter(b=>b[1]!==value)].slice(0,2000)
+ }else if(t===active())address.value=value
+ }
+ if(type==='download')$('notice').textContent=value
+ render()
+}
+setInterval(()=>{
+ let changed=false
+ for(const t of state.tabs)if(t!==active()&&t.id!==secondary&&living.has(t.id)&&Date.now()-t.used>state.minutes*60000){hibernate(t);changed=true}
+ if(changed)render()
+},30000)
+send('ready')
+</script>
+
+
+
+
+
