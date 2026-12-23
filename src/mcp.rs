@@ -29,6 +29,11 @@ pub enum Event {
     Window(Value, Reply),
     AgentGone,
     Task(Value),
+    /// The encrypted address to open instead of the one asked for.
+    Encrypt(u64, String, String),
+    /// No encrypted connection. The flag says whether an error page took the place of the last page.
+    Insecure(u64, String, bool),
+    Step(u64, Value),
     Launch,
     Update(Value),
     Picked(Value, std::path::PathBuf),

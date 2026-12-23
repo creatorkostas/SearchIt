@@ -53,7 +53,7 @@
     fresh(url+'two','testbox')
     await until(()=>active().title==='Local fixture')
     split()
-    check(secondary===first,'split')
+    check(shown().length===2 && shown()[1].id===first,'split')
     glance(url+'peek')
     await until(()=>peek?.title==='Local fixture')
     dismiss()

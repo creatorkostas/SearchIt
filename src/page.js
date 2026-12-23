@@ -157,11 +157,14 @@
           return `at ${Math.round(s.scrollTop)} of ${s.scrollHeight-s.clientHeight}`
         }
       }
-      const e=state.refs.get(a.ref)
+      // The recorder passes the pressed element itself, which may be inside the control.
+      let e=state.refs.get(a.ref)
+      if (a.element) for (scan(),e=a.element;e&&!state.refs.has(state.ids.get(e));) e=e.assignedSlot||e.parentNode||e.host
       if (!e?.isConnected) throw Error('Run snapshot again')
-      const twins=Array.from(state.refs.values()).filter(x=>(a.action!=='fill'||typable(x))&&label(x).toLowerCase()===label(e).toLowerCase())
-      who={name:label(e),nth:twins.indexOf(e),secret:e.type==='password'}
+      const twins=Array.from(state.refs.values()).filter(x=>((a.as||a.action)!=='fill'||typable(x))&&label(x).toLowerCase()===label(e).toLowerCase())
+      who={name:label(e),nth:twins.indexOf(e),secret:e.type==='password'||/^(cc-|one-time-code)/.test(e.autocomplete)}
       switch(a.action) {
+        case 'name': break
         case 'rect': {
           e.scrollIntoView({block:'center',behavior:'instant'})
           const r=e.getBoundingClientRect()

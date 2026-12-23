@@ -8,6 +8,8 @@ mod import;
 mod mcp;
 mod native;
 mod passwords;
+mod record;
+mod secure;
 mod tasks;
 mod unlock;
 mod update;
@@ -105,6 +107,7 @@ struct Tab {
     queued: String,
     geometry: Option<[f64; 4]>,
     prepared: bool,
+    secure: Rc<secure::Attempt>,
 }
 impl Tab {
     fn navigate(&mut self, url: &str) -> Result<(), String> {
@@ -139,6 +142,7 @@ struct Browser {
     passwords: bool,
     /// Closed tabs that stay until their downloads finish.
     parked: Vec<Tab>,
+    recording: Option<record::Recording>,
     /// The page folder being opened ahead of time, until the first real page takes over.
     warm: Option<(PathBuf, Rc<std::cell::RefCell<native::Warm>>)>,
 }
@@ -310,11 +314,14 @@ impl Browser {
         block::install(&view, self.policy.clone()).map_err(|e| e.to_string())?;
         let log = native::Log::default();
         let busy = native::Busy::default();
+        let attempt = Rc::new(secure::Attempt::default());
         let frames = native::watch_frames(&view).map_err(|e| e.to_string())?;
         if !agent {
             native::keys(&view, self.proxy.clone()).map_err(|e| e.to_string())?;
             native::watch_page(&view, id, self.proxy.clone()).map_err(|e| e.to_string())?;
             native::watch_downloads(&view, id, self.proxy.clone()).map_err(|e| e.to_string())?;
+            secure::watch(&view, id, attempt.clone(), self.proxy.clone())
+                .map_err(|e| e.to_string())?;
             native::protect(&view, self.smartscreen, self.passwords && !self.private)
                 .map_err(|e| e.to_string())?;
         }
@@ -364,6 +371,7 @@ impl Browser {
                 queued: url.to_string(),
                 geometry: None,
                 prepared: false,
+                secure: attempt,
             },
         );
         if agent {
@@ -381,6 +389,16 @@ impl Browser {
         native::observe(&t.view, t.log.clone(), t.busy.clone(), move |v| {
             let _ = proxy.send_event(Cmd::Dialog(id, v));
         })
+    }
+    /// Adds a step to the recording of a tab and reports it to the interface.
+    fn recorded(&mut self, id: u64, step: Value) {
+        let Some(r) = self.recording.as_mut().filter(|r| r.tab == id) else {
+            return;
+        };
+        let secret = step["did"]["secret"] == true;
+        let missed = step["missed"].clone();
+        let steps = if missed.is_null() { r.add(step) } else { 0 };
+        self.emit(json!(["record", {"steps":steps,"secret":secret,"missed":missed}]));
     }
     /// Copies a saved password once Windows confirmed the user. The interface never sees it.
     fn copy_password(&self, a: &Value, sure: bool) -> Result<(), String> {
@@ -435,10 +453,10 @@ impl Browser {
         let path = self.root.join("session.json");
         match op {
             "ready" => {
-                let saved = if self.private
-                    || cfg!(debug_assertions) && std::env::args().any(|a| a == "--test-ui")
-                {
+                let saved = if self.private {
                     None
+                } else if cfg!(debug_assertions) && std::env::args().any(|a| a == "--test-ui") {
+                    Some(json!({}))
                 } else {
                     let state = fs::read(&path)
                         .ok()
@@ -471,6 +489,22 @@ impl Browser {
                 for t in self.tabs.values() {
                     let _ = native::hide_removed(&wry::WebViewExtWindows::webview(&*t.view));
                 }
+            }
+            "insecure" => secure::allow(a["host"].as_str().unwrap_or("")),
+            "record" => {
+                self.recording = None;
+                if a["on"] == true {
+                    let t = self.tabs.get(&id).ok_or("Open a web page first")?;
+                    let view = t.view.clone();
+                    self.recording =
+                        Some(record::Recording::start(view, id, self.proxy.clone())?);
+                }
+            }
+            "record-save" => {
+                let made = self.recording.as_ref().ok_or("Nothing was recorded")?;
+                made.save(a["name"].as_str().unwrap_or(""))?;
+                self.recording = None;
+                self.emit(json!(["recorded", a["name"]]));
             }
             "keys" => {
                 *shortcuts().borrow_mut() = a["keys"]
@@ -508,6 +542,7 @@ impl Browser {
             "prefs" => {
                 self.smartscreen = a["smartscreen"] != false;
                 self.passwords = a["passwords"] != false;
+                secure::set(a["encrypt"] != false);
                 for t in self.tabs.values() {
                     native::protect(&t.view, self.smartscreen, self.passwords && !self.private)
                         .map_err(|e| e.to_string())?;
@@ -679,14 +714,51 @@ impl Browser {
             _ => {
                 if let Some(t) = self.tabs.get_mut(&id) {
                     match op {
+                        "open" => t.secure.aim(a["url"].as_str().unwrap_or("")),
+                        "back" | "forward" | "reload" | "stop" => drop(t.secure.give_up()),
+                        _ => {}
+                    }
+                    match op {
                         "open" => {
                             let url = a["url"].as_str().unwrap_or("");
                             if page_url(url) {
                                 t.navigate(url)?;
+                                self.recorded(id, json!({"action":"open","url":url}));
                             }
                         }
                         "back" | "forward" | "reload" | "stop" => {
                             let _ = nav(&t.view, op);
+                            if op != "stop" {
+                                self.recorded(id, json!({"action":op}));
+                            }
+                        }
+                        // The encrypted site does not answer.
+                        "slow" => {
+                            if let Some(url) = t.secure.give_up() {
+                                let _ = nav(&t.view, "stop");
+                                let _ = self.proxy.send_event(Cmd::Insecure(id, url, false));
+                            }
+                        }
+                        "find" => {
+                            let _ = t.view.focus();
+                            native::find(&t.view).map_err(|e| e.to_string())?;
+                        }
+                        "print" => native::print(&t.view).map_err(|e| e.to_string())?,
+                        // Answers now, and again when the size changes or the reader closes.
+                        "reader" => {
+                            let _ = t.view.focus();
+                            let proxy = self.proxy.clone();
+                            let script = format!("({})({a})", include_str!("reader.js").trim());
+                            native::cdp(
+                                &t.view,
+                                "Runtime.evaluate",
+                                json!({"expression":script,"awaitPromise":true,"returnByValue":true}),
+                                move |r| {
+                                    let now = r.map(|r| r["result"]["value"].clone());
+                                    let _ = proxy.send_event(Cmd::Page(id, json!({"reader":now.unwrap_or_default()})));
+                                },
+                            )
+                            .map_err(|e| e.to_string())?;
                         }
                         "page" => {
                             let _ = t.view.focus();
@@ -742,7 +814,7 @@ impl Browser {
                         }
                         "clear" => {
                             let proxy = self.proxy.clone();
-                            native::clear_data(&t.view, move |ok| {
+                            native::clear_data(&t.view, &a, move |ok| {
                                 let _ = proxy.send_event(Cmd::Page(id, json!({"cleared":ok})));
                             })
                             .map_err(|e| e.to_string())?;
@@ -1035,6 +1107,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         smartscreen: true,
         passwords: true,
         parked: vec![],
+        recording: None,
         warm,
     };
     let mut desk = window::Desk::new(agent::Agent {
@@ -1316,10 +1389,31 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             t.notes
                                 .push(format!("new tab not opened, use open {short}"));
                         }
+                    } else if app.recording.as_ref().is_some_and(|r| r.tab == i) {
+                        // A task runs in one tab, so what it records stays in one tab.
+                        if let Some(t) = app.tabs.get_mut(&i) {
+                            let _ = t.navigate(&s);
+                        }
+                        app.recorded(i, json!({"action":"open","url":s}));
                     } else {
                         app.emit(json!(["popup", i, s]));
                     }
                 }
+                Cmd::Encrypt(i, from, to) => {
+                    if let Some(t) = app.tabs.get(&i)
+                        && t.secure.wants(&from)
+                    {
+                        let _ = t.view.load_url(&to);
+                        app.emit(json!(["page", i, {"trying":from}]));
+                    }
+                }
+                Cmd::Insecure(i, url, gone) => {
+                    if let Some(t) = app.tabs.get(&i) {
+                        let at = t.view.url().unwrap_or_default();
+                        app.emit(json!(["page", i, {"insecure":{"url":url,"at":at,"gone":gone}}]));
+                    }
+                }
+                Cmd::Step(i, v) => app.recorded(i, v),
                 Cmd::Dialog(i, v) if agent => session.dialog(&mut app, i, &v),
                 Cmd::Dialog(i, v) => {
                     if desk.owns(i) {

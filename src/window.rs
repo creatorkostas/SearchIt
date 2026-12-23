@@ -158,6 +158,9 @@ pub struct Desk {
     stopped: bool,
     /// A task the user started shows its tab.
     show: bool,
+    task: String,
+    /// An action whose control has no name yet: site and action.
+    acted: Option<(String, String)>,
 }
 impl Desk {
     pub fn new(session: agent::Agent) -> Self {
@@ -170,7 +173,22 @@ impl Desk {
             waiting: None,
             stopped: false,
             show: false,
+            task: String::new(),
+            acted: None,
         }
+    }
+    /// Adds a line to the list of what agents did here.
+    fn log(&self, app: &Browser, host: &str, what: String) {
+        app.emit(json!(["log", what, host, self.task]));
+    }
+    /// Writes down an action once the page has named the control.
+    fn name_action(&mut self, app: &Browser, done: bool) {
+        let Some((host, action)) = self.acted.take() else {
+            return;
+        };
+        let tab = app.tabs.get(&self.session.active);
+        let name = tab.map(|t| t.did.borrow()["name"].as_str().unwrap_or("").to_owned());
+        self.log(app, &host, told(&action, &name.unwrap_or_default(), done));
     }
     pub fn owns(&self, tab: u64) -> bool {
         tab == self.session.active
@@ -182,13 +200,18 @@ impl Desk {
         }
     }
     fn handle(&mut self, app: &mut Browser, mut a: Value, tx: Reply) -> Result<(), String> {
+        let action = a["action"].as_str().ok_or("Missing action")?.to_owned();
+        match action.as_str() {
+            "settle" | "diff" => {}
+            "did" => self.name_action(app, true),
+            _ => self.name_action(app, false),
+        }
         if self.stopped {
             return Err("The user stopped this session. Ask them before you continue".into());
         }
         if self.session.shown {
             return Err("The user paused you and may be using the tab. Try again later".into());
         }
-        let action = a["action"].as_str().ok_or("Missing action")?.to_owned();
         let tab = app.tabs.get(&self.session.active);
         match action.as_str() {
             "tabs" | "new" | "switch" | "close" | "hide" | "upload" => {
@@ -232,7 +255,34 @@ impl Desk {
             self.waiting = Some((a, tx));
             return Ok(());
         }
+        self.note(app, &action, &url, &a);
         self.session.handle(app, a, tx)
+    }
+    fn note(&mut self, app: &Browser, action: &str, url: &str, a: &Value) {
+        let Ok(at) = url::Url::parse(url) else { return };
+        let host = at.host_str().unwrap_or("").to_owned();
+        let what = match action {
+            // The rest of an address can hold private codes.
+            "open" => format!(
+                "Opened {host}{}",
+                at.path().chars().take(120).collect::<String>()
+            ),
+            "read" | "markdown" | "search" | "structured" | "snapshot" => "Read the page".into(),
+            "screenshot" => "Took a picture of the page".into(),
+            "network" | "console" | "downloads" => format!("Looked at {action}"),
+            "press" if a["ref"].is_null() && a["name"].is_null() => {
+                format!("Pressed {}", key_name(a))
+            }
+            "back" => "Went back".into(),
+            "forward" => "Went forward".into(),
+            "reload" => "Reloaded the page".into(),
+            "click" | "fill" | "submit" | "press" => {
+                self.acted = Some((host, action.into()));
+                return;
+            }
+            _ => return,
+        };
+        self.log(app, &host, what);
     }
     /// Commands from the interface.
     pub fn ui(&mut self, app: &mut Browser, a: &Value) -> Result<(), String> {
@@ -251,6 +301,9 @@ impl Desk {
                 let made = app
                     .create(id, "default", "")
                     .and_then(|_| app.watch(id).map_err(|e| e.to_string()));
+                if let Some(t) = app.tabs.get(&id) {
+                    t.secure.off.set(true);
+                }
                 self.session.active = id;
                 if let Some((next, tx)) = self.waiting.take() {
                     match made {
@@ -270,6 +323,7 @@ impl Desk {
                 if a["allow"] == true {
                     self.once.insert(host);
                 } else {
+                    self.log(app, &host, "You did not allow this site".into());
                     self.denied.insert(host);
                 }
                 // An agent that was told to try again must not find this done twice.
@@ -295,6 +349,7 @@ impl Desk {
                 let proxy = app.proxy.clone();
                 let seat = Seat::take(&proxy).ok_or("An agent or task is using the window")?;
                 self.show = true;
+                self.task = name.clone();
                 std::thread::spawn(move || {
                     let _seat = seat;
                     let told = proxy.clone();
@@ -319,6 +374,11 @@ impl Desk {
     }
     /// Hands the tab back to the user.
     fn release(&mut self, app: &mut Browser) {
+        self.name_action(app, false);
+        if let Some(t) = app.tabs.get(&self.session.active) {
+            t.secure.off.set(false);
+        }
+        self.task.clear();
         self.session.shown = true;
         self.files(app);
         self.session.shown = false;
@@ -341,6 +401,32 @@ impl Desk {
     pub fn gone(&mut self, app: &mut Browser) {
         self.release(app);
         self.stopped = false;
+    }
+}
+/// Keys that type something are not repeated in the list.
+fn key_name(a: &Value) -> String {
+    let key = a["text"].as_str().unwrap_or("");
+    if key.chars().count() > 1 {
+        key.chars().take(20).collect()
+    } else {
+        "a key".into()
+    }
+}
+fn told(action: &str, name: &str, done: bool) -> String {
+    let what = match (action, done) {
+        ("click", true) => "Clicked",
+        ("fill", true) => "Filled in",
+        ("submit", true) => "Sent the form of",
+        (_, true) => "Pressed a key in",
+        ("click", false) => "Tried to click",
+        ("fill", false) => "Tried to fill in",
+        ("submit", false) => "Tried to send the form of",
+        (_, false) => "Tried to press a key in",
+    };
+    if name.is_empty() {
+        format!("{what} something without a name")
+    } else {
+        format!("{what} “{name}”")
     }
 }
 /// Waits for the window's answer, which may depend on the user.

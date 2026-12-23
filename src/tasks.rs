@@ -87,7 +87,7 @@ pub fn save(name: &str, history: &[Value]) -> Result<String, String> {
         "Saved {} steps as \"{name}\"{}",
         steps.len(),
         if secret {
-            ". The password was left out, so the user signs in before running it"
+            ". Passwords and card numbers were left out, so the user does that part first"
         } else {
             ""
         }
@@ -112,7 +112,9 @@ pub fn run(link: &Link, name: &str, progress: impl Fn(usize, usize)) -> Result<S
             a["name"].as_str().or(a["url"].as_str()).unwrap_or("")
         );
         if a["secret"] == true {
-            return Err(format!("{what} needs a password. Sign in first"));
+            return Err(format!(
+                "{what} needs a password or card number, which tasks do not keep. Do that part yourself first"
+            ));
         }
         // Controls can appear later than they did while recording.
         let start = Instant::now();

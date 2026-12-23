@@ -8,9 +8,9 @@ SearchIt uses Rust and the installed Microsoft Edge WebView2 Runtime. WebView2 u
 
 - Vertical sidebar, tabs along the top, or a compact mode that hides the sidebar
 - Workspaces with their own colour
-- Pinned tabs, tab groups, drag to reorder, reopen closed tabs
+- Pinned tabs, also in every workspace, tab groups, drag to reorder, reopen closed tabs
 - Container tabs with separate sign-ins
-- Split view for two pages side by side
+- Split view for up to four pages
 - Glance, a quick preview over the current page
 - Tab sleeping to save memory
 - Automatic archive for tabs you have not opened for a while
@@ -23,13 +23,16 @@ SearchIt uses Rust and the installed Microsoft Edge WebView2 Runtime. WebView2 u
 - Command bar (**Ctrl+K**) for tabs, bookmarks, history and commands
 - DuckDuckGo, Google, Bing or Brave Search
 - Search shortcuts such as !w, !gh and !yt
+- Find in page (**Ctrl+F**)
 - Keyboard shortcuts you can change
 - Early loading of same-site links you point at
 - Opens PDFs, pictures and web pages from this PC
 
 **Pages and video**
 
+- Reader mode with adjustable text size
 - Remove an element from a site for good, with undo
+- Print (**Ctrl+P**)
 - Zoom remembered for each site
 - Video speed, picture in picture and a mini player when you switch tabs
 - Light, dark or system theme
@@ -48,6 +51,8 @@ SearchIt uses Rust and the installed Microsoft Edge WebView2 Runtime. WebView2 u
 - Built-in ad and tracker blocking with EasyList and EasyPrivacy
 - Full uBlock Origin 1.77.4, on in new profiles
 - Hides common cookie banners
+- Tries encrypted connections first and warns before opening a site without one
+- Clear history, cached files and cookies by time
 - Limited fingerprint protection for reported memory and CPU count
 - Camera, microphone, location, notification and sound permissions for each site
 - No sound until you click on a page
@@ -64,12 +69,14 @@ SearchIt uses Rust and the installed Microsoft Edge WebView2 Runtime. WebView2 u
 - Limits for agents: allowed sites, read-only mode, tab cap, upload and download folders
 - Fast mode without images, media and web fonts
 - Optional agent tab in your own window, with permission for each site, pause and stop
-- Saved agent tasks you can run with one click
+- Tasks recorded by you or an agent, run with one click
+- List of what agents did in your window, where and when
 
 **Windows**
 
 - Uses the installed WebView2 Runtime, so no browser engine is bundled
 - Installer without administrator rights, or a portable ZIP
+- First-start screen for import, theme and default browser
 - Can be set as the default browser
 - Updates from GitHub when you choose to install them
 
@@ -106,11 +113,12 @@ When uBlock Origin is enabled, SearchIt lets the extension initialize in its own
 ## Desktop controls
 
 - A new tab shows the address bar in the middle. It docks in the toolbar once a page opens. The **•••** menu holds every command, and the sliders button opens Settings.
-- Tabs live in the sidebar. Drag to reorder, right-click for tab actions, middle-click to close. Pinned tabs become tiles at the top. **Ctrl+Shift+B** hides the sidebar; move the pointer to the left window edge to show it. Settings can also place tabs along the top. Windows narrower than 820 pixels always hide it.
+- Tabs live in the sidebar. Drag to reorder, right-click for tab actions, middle-click to close. Pinned tabs become tiles at the top. **Pin in every workspace** in the same menu keeps a tile visible in all of them. **Ctrl+Shift+B** hides the sidebar; move the pointer to the left window edge to show it. Settings can also place tabs along the top. Windows narrower than 820 pixels always hide it.
 - Each workspace has a colour. Click the workspace name to switch, recolour, rename or delete. The theme setting covers SearchIt and the pages that support it.
 - Use **Ctrl+T** to create a tab, **Ctrl+W** to close, **Ctrl+Shift+T** to reopen, **Ctrl+L** for the address bar, **Ctrl+Tab** to cycle, **Ctrl+1–9** to jump and **F11** for full screen. Change the letter bindings in Settings.
 - Start SearchIt with an address to open it. A profile runs in one window: launching it again passes the address to the open window.
-- **Ctrl+Shift+S** splits with the most recently used other page. **Alt+Enter** in the address bar opens a Glance overlay. Keep it as a tab or dismiss it. Picture-in-picture targets the first video on the main page and depends on site and WebView2 support.
+- **Ctrl+Shift+S** splits with the most recently used other page, and closes the split again. For a third or fourth page, press the split button or right-click a tab and choose **Add to split view**. Click a page to make the toolbar control it; it gets the outline. Opening another tab shows that tab alone, and the split returns when you go back to one of its tabs. A window has one split at a time, and it is not kept after a restart.
+- **Alt+Enter** in the address bar opens a Glance overlay. Keep it as a tab or dismiss it. Picture-in-picture targets the first video on the main page and depends on site and WebView2 support.
 - **Ctrl+D** bookmarks, **Ctrl+H** opens history, **Ctrl+J** lists downloads, where you can pause, continue, cancel, open or find them. A download goes on when you close its tab, but not when you close SearchIt. **Ctrl+Shift+N** opens a private window. Private windows skip session persistence.
 - Workspaces organize tabs. Named container tabs separate WebView2 site data. Reuse a name to share its login across workspaces. The default container is shared. Restoring or hibernating a tab saves its URL and title. **Hibernation discards unsaved forms, in-page state and back history.** The default timeout for background tabs is 15 minutes. Tabs that play sound or hold text you typed stay awake. Search boxes do not count. Putting a tab to sleep yourself skips that check.
 - The address bar suggests up to seven unique URLs from local bookmarks and history. Use the up and down arrows to select a result, Enter to open it or Alt+Enter to preview it. Pressing Enter without selecting a suggestion uses the typed address or search query. Search defaults to DuckDuckGo and can be changed in Settings. Local shortcuts include !w, !gh, !yt, !g, !ddg, !mdn, !so and !r followed by a query.
@@ -123,6 +131,7 @@ When uBlock Origin is enabled, SearchIt lets the extension initialize in its own
 - **Ctrl+K** opens the command bar, which finds open tabs, bookmarks, history and commands. It takes the key before the website does. Change it in Settings if a site needs Ctrl+K.
 - Right-click a tab and choose **Add to group** to collect tabs under a name. Click the name to fold the group.
 - Sleeping tabs you have not opened for a week move to **Library → Archive**, where you can search and reopen them. Pinned tabs stay. Change the time or turn it off under **Settings → Archive unused tabs**.
+- **Find in page**, **Print** and **Reader mode** are in the menu. The reader shows only the article, over the page, so nothing you typed is lost. **A−** and **A+** change the text size, which SearchIt remembers. Esc closes it. It finds articles by their running text, so it does not work on every page, and it does not read articles inside embedded frames.
 - **Remove an element** in the menu hides whatever you click on that site from then on. Bring everything back from the icon at the left of the address bar. An embedded frame can only be hidden as a whole.
 - The menu sets the video speed of the page. A playing video moves to a small window when you switch tabs and returns when you come back. Turn that off under **Settings → Mini player**. It covers videos in the page itself, not in embedded frames.
 
@@ -159,6 +168,10 @@ Local filtering uses adblock-rust with EasyList and EasyPrivacy from the downloa
 The **full uBlock Origin extension** is on in new profiles. Turn it on or off under **Settings → uBlock Origin**. Profiles from before this default keep their setting. Private windows and agent sessions use the local filters only, because the extension would delay their first page. **--ubo** and **--no-ubo** choose at launch, and a desktop profile remembers it. On a loaded tab, open its dashboard from the same section for filters, rules and settings. Switching modes reloads tabs with separate cookies. The extension can fetch updates independently. SearchIt does not send telemetry or remote address suggestions. Its only request of its own is the update check described above. WebView2 and loaded sites can make their own connections.
 
 The extension is the original Manifest V2 package. With WebView2 159 its network blocking, element hiding and scriptlets all work, and tests/features.mjs checks them. SearchIt keeps its own network filtering active as well, including on sites trusted in the extension. There is no native toolbar popup. Microsoft could end Manifest V2 support in a WebView2 update, which would leave only the built-in filters.
+
+**Encrypted connections come first.** SearchIt opens the https version of a site even if a link says http. If there is none, it asks before it opens the site and remembers your answer until you close SearchIt. Addresses on your own network and this PC are left alone, and so are forms that send data. An agent's tab opens exactly what the agent asked for. Turn this off under **Settings → Prefer encrypted connections**.
+
+**Settings → Clear browsing data** removes history, cached files or cookies from the last hour, day, week, four weeks or everything. Cached files and cookies belong to a container, so it clears the one of the current tab. History imported without a date only goes with **All time**. Passwords, bookmarks and tasks stay.
 
 **Microsoft SmartScreen** warns about phishing pages and dangerous downloads in the desktop window. It sends some addresses and file details to Microsoft. Turn it off under **Settings → Privacy and security**. Agent sessions run without it.
 
@@ -201,7 +214,16 @@ The agent gets one marked tab with your sign-ins and cannot read your other tabs
 
 While the setting is on, SearchIt listens on a random port that only this PC can reach. An agent must also present a secret stored in the profile folder. Programs running under your Windows account can read that secret. Turning the setting off closes the port and deletes the secret.
 
-After a job, ask the agent to **save** it. Run it again with one click from **Agent tasks** in the menu. Tasks record what the agent did, not your own clicks. They hold the text it typed, in plain form in %LOCALAPPDATA%\SearchIt\tasks.json, but never passwords. A task that needs a password stops and asks you to sign in first.
+**Settings → Agent activity** lists what agents and tasks did in this window: the action, the site and the time, up to 1,000 entries. It leaves out the text they typed. It covers this window only, not agents that run a browser of their own.
+
+### Tasks
+
+A task is a job that runs again with one click, from **Tasks** in the menu. There are two ways to make one:
+
+- **Record it yourself.** Open the page where the job starts, choose **Record a task** under **Tasks**, do the job and press **Save**. SearchIt records clicks, text you enter, Enter, and pages you open in that tab. It finds controls again by their name, and tells you when something has none. It cannot record hovering, dragging, choosing files or clicks inside frames from other sites, such as many payment forms.
+- **Let an agent do it once**, then ask it to **save** the job.
+
+Tasks hold the text that was typed, in plain form in %LOCALAPPDATA%\SearchIt\tasks.json, but not text from password and card fields. A task stops at such a field, so record from a page where you are already signed in. Tasks run in the default container, in a tab you can watch, and ask before they use a site for the first time.
 
 These controls apply to SearchIt actions and intercepted requests. They are not a network sandbox. Site scripts, service workers, extension traffic, side effects from GET requests and runtime traffic require separate trust decisions.
 
@@ -260,11 +282,13 @@ node tests/update.mjs
 node tests/features.mjs
 node tests/window.mjs
 node tests/organize.mjs
+node tests/daily.mjs
+node tests/split.mjs
 .\scripts\benchmark.ps1
 .\scripts\benchmark.ps1 -WithView
 ```
 
-Tests use loopback fixtures, synthetic import data and isolated test profiles. The tasks test does ten everyday agent jobs, such as signing in or paying inside a frame, and reports calls and approximate tokens. The desktop test uses a debug-only test harness. It times 100 tab selections, 60 address-bar edits with 12,000 synthetic records and time from Enter to a local fixture title after a one-second pause. Tab selection and edit timings measure JavaScript handler work, excluding actual display painting. The benchmark measures MCP ping and optionally first tab creation, then samples the process tree. Summed working sets may count shared pages more than once. Profile initialization, activity, filter compilation and WebView2 version affect results.
+The daily test needs Git for Windows, whose openssl makes a throwaway certificate. Tests use loopback fixtures, synthetic import data and isolated test profiles. The tasks test does ten everyday agent jobs, such as signing in or paying inside a frame, and reports calls and approximate tokens. The desktop test uses a debug-only test harness. It times 100 tab selections, 60 address-bar edits with 12,000 synthetic records and time from Enter to a local fixture title after a one-second pause. Tab selection and edit timings measure JavaScript handler work, excluding actual display painting. The benchmark measures MCP ping and optionally first tab creation, then samples the process tree. Summed working sets may count shared pages more than once. Profile initialization, activity, filter compilation and WebView2 version affect results.
 
 ## Memory and page-load benchmarks
 

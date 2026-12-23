@@ -21,8 +21,11 @@ export async function attach(profile){
  for(let i=0;i<100&&!await shell.js("typeof active==='function'&&!!active()");i++)await delay(100);await delay(300)
  return {shell,connect}
 }
-export async function start(exe,profile,{keep=false,args=[],env={}}={}){
+export async function start(exe,profile,{keep=false,args=[],env={},flags='',welcome=false}={}){
  if(!keep)rmSync(profileRoot(profile),{recursive:true,force:true})
- const child=spawn(exe,[...args,'--profile',profile],{stdio:'ignore',env:{...process.env,...env,WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:'--remote-debugging-port=0'}})
- return {child,...await attach(profile),stop:async()=>{const e=once(child,'exit');child.kill();await e}}
+ const child=spawn(exe,[...args,'--profile',profile],{stdio:'ignore',env:{...process.env,...env,WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:'--remote-debugging-port=0 '+flags}})
+ const ui=await attach(profile)
+ // The first start greets the user, which most tests do not want.
+ if(!welcome&&!keep)await ui.shell.js(`if(!panel.hidden&&panel.dataset.view==='welcome')hide()`)
+ return {child,...ui,stop:async()=>{const e=once(child,'exit');child.kill();await e}}
 }

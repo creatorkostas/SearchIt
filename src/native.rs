@@ -706,18 +706,65 @@ pub fn toggle_mute(view: &WebView) {
         }
     }
 }
-pub fn clear_data(view: &WebView, done: impl FnOnce(bool) + 'static) -> windows_core::Result<()> {
+/// Clears what a container keeps, from a time in seconds since 1970 until now.
+pub fn clear_data(
+    view: &WebView,
+    a: &Value,
+    done: impl FnOnce(bool) + 'static,
+) -> windows_core::Result<()> {
+    let mut kinds = COREWEBVIEW2_BROWSING_DATA_KINDS(0);
+    for (name, kind) in [
+        ("history", COREWEBVIEW2_BROWSING_DATA_KINDS_BROWSING_HISTORY),
+        ("history", COREWEBVIEW2_BROWSING_DATA_KINDS_DOWNLOAD_HISTORY),
+        ("cache", COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE),
+        ("cookies", COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_SITE),
+    ] {
+        if a[name] == true {
+            kinds.0 |= kind.0;
+        }
+    }
+    let since = a["since"].as_f64().unwrap_or(0.);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs_f64()
+        + 1.;
     unsafe {
         view.webview()
             .cast::<ICoreWebView2_13>()?
             .Profile()?
             .cast::<ICoreWebView2Profile2>()?
-            .ClearBrowsingDataAll(&ClearBrowsingDataCompletedHandler::create(Box::new(
-                move |r| {
+            .ClearBrowsingDataInTimeRange(
+                kinds,
+                since,
+                now,
+                &ClearBrowsingDataCompletedHandler::create(Box::new(move |r| {
                     done(r.is_ok());
                     Ok(())
-                },
-            )))
+                })),
+            )
+    }
+}
+/// Opens the runtime's own search bar on a page.
+pub fn find(view: &WebView) -> windows_core::Result<()> {
+    unsafe {
+        let core = view.webview();
+        let options = core
+            .cast::<ICoreWebView2_2>()?
+            .Environment()?
+            .cast::<ICoreWebView2Environment15>()?
+            .CreateFindOptions()?;
+        let done = FindStartCompletedHandler::create(Box::new(|_| Ok(())));
+        core.cast::<ICoreWebView2_28>()?
+            .Find()?
+            .Start(&options, &done)
+    }
+}
+pub fn print(view: &WebView) -> windows_core::Result<()> {
+    unsafe {
+        view.webview()
+            .cast::<ICoreWebView2_16>()?
+            .ShowPrintUI(COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER)
     }
 }
 
@@ -807,6 +854,14 @@ pub fn watch_page(
         core.add_NavigationCompleted(
             &NavigationCompletedEventHandler::create(Box::new(move |_, _| {
                 tell(json!({"loading":false}));
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        let tell = send.clone();
+        view.controller().add_GotFocus(
+            &FocusChangedEventHandler::create(Box::new(move |_, _| {
+                tell(json!({"focus":true}));
                 Ok(())
             })),
             &mut token,
