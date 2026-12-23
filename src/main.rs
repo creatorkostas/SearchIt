@@ -1,3 +1,5 @@
+// Opening SearchIt from Explorer must not bring up a console window.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod agent;
 #[cfg(feature = "desktop-bench")]
 mod bench;
@@ -5,6 +7,7 @@ mod block;
 mod import;
 mod mcp;
 mod native;
+mod update;
 use mcp::{Event as Cmd, Reply};
 use serde_json::{Value, json};
 use std::{
@@ -18,7 +21,8 @@ use tao::{
     dpi::{LogicalPosition, LogicalSize},
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
-    window::{Window, WindowBuilder},
+    platform::windows::IconExtWindows,
+    window::{Fullscreen, Icon, ResizeDirection, Theme, Window, WindowBuilder},
 };
 use wry::{
     NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder,
@@ -38,6 +42,7 @@ fn nav(v: &WebView, action: &str) -> wry::Result<()> {
     match action {
         "back" => v.go_back(),
         "forward" => v.go_forward(),
+        "stop" => v.evaluate_script("window.stop()"),
         _ => v.reload(),
     }
 }
@@ -95,6 +100,7 @@ struct Browser {
     download: Option<PathBuf>,
     popup: bool,
     ubo: bool,
+    dark: Option<bool>,
 }
 impl Browser {
     fn emit(&self, v: Value) {
@@ -130,6 +136,7 @@ impl Browser {
         let pp = p.clone();
         let policy = self.policy.clone();
         let popup = self.popup;
+        let popup_policy = policy.clone();
         let downloads = self.download.clone();
         let agent = self.agent;
         let mut init = include_str!("privacy.js").to_owned();
@@ -154,7 +161,15 @@ impl Browser {
             .with_document_title_changed_handler(move |s| {
                 let _ = pt.send_event(Cmd::Title(id, s));
             })
-            .with_new_window_req_handler(move |s, _| {
+            .with_new_window_req_handler(move |s, features| {
+                // Sign-in flows open sized popups and need window.opener to report back.
+                if !agent
+                    && features.size.is_some()
+                    && popup_policy.permits(&s)
+                    && !block::blocked_url(&s)
+                {
+                    return NewWindowResponse::Allow;
+                }
                 if popup && web_url(&s) {
                     let _ = pp.send_event(Cmd::Popup(id, s));
                 }
@@ -204,6 +219,7 @@ impl Browser {
                 .map_err(|e| e.to_string())?,
         );
         native::low_memory(&view);
+        native::color_scheme(&view, self.dark);
         if std::env::args().any(|a| a == "--light-pages") {
             native::cdp(
                 &view,
@@ -220,6 +236,7 @@ impl Browser {
             native::observe(&view, log.clone()).map_err(|e| e.to_string())?;
         } else {
             native::keys(&view, self.proxy.clone()).map_err(|e| e.to_string())?;
+            native::watch_page(&view, id, self.proxy.clone()).map_err(|e| e.to_string())?;
         }
         let proxy = self.proxy.clone();
         // WebView2 installs extensions per profile. Re-registering the package
@@ -277,11 +294,19 @@ impl Browser {
                 {
                     None
                 } else {
-                    fs::read(path)
+                    let state = fs::read(&path)
                         .ok()
-                        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+                        .map(|b| serde_json::from_slice::<Value>(&b).ok());
+                    if state == Some(None) {
+                        // Keep an unreadable session instead of overwriting it.
+                        let _ = fs::rename(&path, path.with_extension("damaged.json"));
+                    }
+                    state.flatten()
                 };
-                self.emit(json!(["init", saved, self.private, self.ubo]));
+                let url = std::env::args().skip(1).find(|a| web_url(a));
+                self.emit(json!(["init", saved, self.private, self.ubo, url]));
+                self.window
+                    .set_visible(!std::env::args().any(|a| a == "--test-ui"));
             }
             "save" if !self.private => {
                 let temp = path.with_extension("tmp");
@@ -304,6 +329,7 @@ impl Browser {
                     .filter_map(|s| s.as_str().map(String::from))
                     .collect()
             }
+            "profiles" => self.emit(json!(["profiles", import::find()])),
             "import" => self.emit(json!([
                 "import",
                 import::read(std::path::Path::new(a["path"].as_str().unwrap_or("")))?
@@ -314,9 +340,51 @@ impl Browser {
                     .spawn()
                     .map_err(|e| e.to_string())?;
             }
-            "frame" => self
+            "theme" => {
+                self.dark = a["dark"].as_bool();
+                for t in self.tabs.values() {
+                    native::color_scheme(&t.view, self.dark);
+                }
+            }
+            "about" => self.emit(json!([
+                "about",
+                {"version":env!("CARGO_PKG_VERSION"),"default":native::is_default_browser()}
+            ])),
+            "default" => native::choose_default_browser().map_err(|e| e.to_string())?,
+            "check" | "update" => {
+                let work = if op == "check" {
+                    update::check
+                } else {
+                    update::install
+                };
+                let proxy = self.proxy.clone();
+                std::thread::spawn(move || {
+                    let _ = proxy.send_event(Cmd::Update(work()));
+                });
+            }
+            "restart" => {
+                update::restart().map_err(|e| e.to_string())?;
+                let _ = self.proxy.send_event(Cmd::Exit);
+            }
+            "drag" => {
+                let _ = self.window.drag_window();
+            }
+            "resize" if !self.window.is_maximized() => {
+                let edge = match a["edge"].as_str().unwrap_or("") {
+                    "n" => ResizeDirection::North,
+                    "s" => ResizeDirection::South,
+                    "e" => ResizeDirection::East,
+                    "w" => ResizeDirection::West,
+                    "ne" => ResizeDirection::NorthEast,
+                    "nw" => ResizeDirection::NorthWest,
+                    "se" => ResizeDirection::SouthEast,
+                    _ => ResizeDirection::SouthWest,
+                };
+                let _ = self.window.drag_resize_window(edge);
+            }
+            "fullscreen" => self
                 .window
-                .set_decorations(!a["hide"].as_bool().unwrap_or(false)),
+                .set_fullscreen((a["on"] == true).then_some(Fullscreen::Borderless(None))),
             "minimize" => self.window.set_minimized(true),
             "maximize" => self.window.set_maximized(!self.window.is_maximized()),
             "exit" => {
@@ -373,6 +441,11 @@ impl Browser {
                         }
                         t.geometry = Some(rect);
                     }
+                    native::raise(&t.view);
+                }
+                if let Some(b) = &self.bar {
+                    native::raise(b);
+                    native::shape(b, self.window.scale_factor(), &a);
                 }
             }
             "drop" => {
@@ -392,8 +465,19 @@ impl Browser {
                                 t.navigate(url)?;
                             }
                         }
-                        "back" | "forward" | "reload" => {
+                        "back" | "forward" | "reload" | "stop" => {
                             let _ = nav(&t.view, op);
+                        }
+                        "page" => {
+                            let _ = t.view.focus();
+                        }
+                        "mute" => native::toggle_mute(&t.view),
+                        "clear" => {
+                            let proxy = self.proxy.clone();
+                            native::clear_data(&t.view, move |ok| {
+                                let _ = proxy.send_event(Cmd::Page(id, json!({"cleared":ok})));
+                            })
+                            .map_err(|e| e.to_string())?;
                         }
                         "downloads" => native::downloads(&t.view).map_err(|e| e.to_string())?,
                         "ubo" => {
@@ -415,8 +499,23 @@ impl Browser {
         Ok(())
     }
 }
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args = std::env::args().skip(1).collect::<Vec<_>>();
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("SearchIt: {e}");
+        if !std::env::args().any(|a| a == "--mcp") {
+            native::alert(&format!(
+                "SearchIt could not start.\n\n{e}\n\nCheck that the Microsoft Edge WebView2 Runtime is installed."
+            ));
+        }
+        std::process::exit(1);
+    }
+}
+fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let mut args = std::env::args().skip(1).collect::<Vec<_>>();
+    // Windows passes links as --open "address". Nothing in a link may become an option.
+    if args.first().is_some_and(|a| a == "--open") {
+        args.truncate(2);
+    }
     let flag = |k: &str| args.iter().any(|a| a == k);
     for key in [
         "--allow",
@@ -426,6 +525,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "--max-tabs",
         "--idle",
         "--disable",
+        "--wait-pid",
     ] {
         if args.iter().enumerate().any(|(i, k)| {
             k == key
@@ -437,6 +537,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let opt = |k: &str| args.windows(2).find(|a| a[0] == k).map(|a| a[1].clone());
+    if let Some(pid) = opt("--wait-pid") {
+        native::wait_for_exit(pid.parse()?);
+    }
     let agent = flag("--mcp");
     let test_port = if cfg!(debug_assertions) {
         opt("--test-ui").and_then(|s| s.parse::<u16>().ok())
@@ -466,8 +569,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else {
             "SearchIt"
         })
-        .with_inner_size(LogicalSize::new(1150., 780.))
-        .with_visible(!agent && test_port.is_none())
+        .with_inner_size(LogicalSize::new(1280., 820.))
+        .with_min_inner_size(LogicalSize::new(640., 440.))
+        .with_window_icon(Icon::from_resource(1, None).ok())
+        .with_decorations(agent)
+        // The interface shows the window once it can draw, avoiding a blank flash.
+        .with_visible(false)
         .build(&events)?;
     let base = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("Missing LOCALAPPDATA")?)
         .join("SearchIt");
@@ -483,6 +590,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         profile.as_deref().unwrap_or("default")
     ));
     fs::create_dir_all(&root)?;
+    // Two windows on one profile would overwrite each other's session.
+    if !agent && !private {
+        let name = format!("SearchIt-{}", profile.as_deref().unwrap_or("default"));
+        if let Some(url) = args.iter().find(|a| web_url(a)) {
+            fs::write(root.join(format!("open-{}.txt", std::process::id())), url)?;
+        }
+        let proxy = events.create_proxy();
+        if !native::first_instance(&name, move || {
+            let _ = proxy.send_event(Cmd::Launch);
+        })? {
+            return Ok(());
+        }
+        // This process receives its own address through "init".
+        let _ = fs::remove_file(root.join(format!("open-{}.txt", std::process::id())));
+    }
     let csv = |key: &str| {
         opt(key)
             .unwrap_or_default()
@@ -512,6 +634,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut context = WebContext::new(Some(root.join("shell")));
         let p = proxy.clone();
         let b = WebViewBuilder::new_with_web_context(&mut context)
+            .with_background_color(if window.theme() == Theme::Dark {
+                (32, 38, 40, 255)
+            } else {
+                (226, 234, 233, 255)
+            })
             .with_html({
                 let html = include_str!("bar.html").to_string();
                 #[cfg(feature = "desktop-bench")]
@@ -565,6 +692,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         download,
         popup: !agent || flag("--popups"),
         ubo: flag("--ubo") || test_port.is_some(),
+        dark: None,
     };
     let mut session = agent::Agent {
         active: 1,
@@ -652,6 +780,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let size = size.to_logical::<f64>(app.window.scale_factor());
                 if let Some(b) = &app.bar {
                     let _ = b.set_bounds(bounds(0., 0., size.width, size.height));
+                    app.emit(json!(["window", app.window.is_maximized()]));
                 } else {
                     app.only(session.active);
                 }
@@ -801,6 +930,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     } else {
                         app.emit(json!(["popup", i, s]));
                     }
+                }
+                Cmd::Page(i, v) => {
+                    if v["exited"] == true {
+                        app.tabs.clear();
+                    }
+                    if app.tabs.get(&i).is_none_or(|t| t.booting.is_none()) {
+                        app.emit(json!(["page", i, v]));
+                    }
+                }
+                Cmd::Update(v) => app.emit(json!(["update", v])),
+                Cmd::Launch => {
+                    for entry in fs::read_dir(&app.root).into_iter().flatten().flatten() {
+                        let name = entry.file_name();
+                        let name = name.to_string_lossy();
+                        if name.starts_with("open-") && name.ends_with(".txt") {
+                            let url = fs::read_to_string(entry.path()).unwrap_or_default();
+                            let _ = fs::remove_file(entry.path());
+                            if web_url(&url) {
+                                app.emit(json!(["launch", url]));
+                            }
+                        }
+                    }
+                    app.window.set_minimized(false);
+                    app.window.set_focus();
                 }
                 Cmd::Exit => {}
             },

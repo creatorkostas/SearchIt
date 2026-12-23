@@ -21,6 +21,9 @@ fn blocked_host(host: &str) -> bool {
         suffix = rest;
     }
 }
+pub fn blocked_url(s: &str) -> bool {
+    url::Url::parse(s).is_ok_and(|u| blocked_host(u.host_str().unwrap_or("")))
+}
 pub fn install(view: &WebView, policy: std::rc::Rc<Policy>) -> windows_core::Result<()> {
     let core = view.webview();
     let env = view.environment();

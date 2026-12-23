@@ -11,6 +11,37 @@ fn collect(v: &Value, out: &mut Vec<Value>) {
         }
     }
 }
+// Installed Zen and Helium profiles, so nobody has to look up a folder.
+pub fn find() -> Vec<Value> {
+    let mut out = vec![];
+    for (app, base, folder, file) in [
+        ("Zen", "APPDATA", "zen/Profiles", "places.sqlite"),
+        (
+            "Helium",
+            "LOCALAPPDATA",
+            "imput/Helium/User Data",
+            "Bookmarks",
+        ),
+    ] {
+        let Some(base) = std::env::var_os(base) else {
+            continue;
+        };
+        for entry in std::fs::read_dir(Path::new(&base).join(folder))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            if entry.path().join(file).is_file() {
+                out.push(json!([
+                    app,
+                    entry.file_name().to_string_lossy(),
+                    entry.path()
+                ]));
+            }
+        }
+    }
+    out
+}
 pub fn read(path: &Path) -> Result<Value, String> {
     let mut bookmarks = vec![];
     let mut history = vec![];

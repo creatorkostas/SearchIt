@@ -67,7 +67,7 @@
     actions.Compact()
     check($('side').hidden,'compact')
     menu()
-    check(panel.innerText.includes('Frameless'),'menu')
+    check(panel.innerText.includes('Settings'),'menu')
     hide()
     await until(()=>active().ubo && active().title==='Local fixture')
     fresh(url+'same-container',active().container)

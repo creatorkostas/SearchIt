@@ -2,6 +2,10 @@ $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $release = Join-Path $root 'target\release'
 $archive = Join-Path $root 'target\SearchIt-Windows-x64.zip'
+# A release tagged with another version would be offered as an update forever.
+$version = [regex]::Match((Get-Content (Join-Path $root 'Cargo.toml') -Raw), '(?m)^version = "(.+?)"').Groups[1].Value
+$built = (Get-Item (Join-Path $release 'searchit.exe')).VersionInfo.FileVersion
+if ($built -notin $version, "$version.0") { throw "searchit.exe is version $built but Cargo.toml says $version. Run cargo build --release --locked first." }
 $files = @(
     (Join-Path $release 'searchit.exe')
     (Join-Path $release 'uBlock0.chromium')
@@ -18,6 +22,7 @@ try {
         if (!$zip.GetEntry($entry)) { throw "Missing $entry" }
     }
     Get-Item $archive | Select-Object FullName,Length
+    Write-Host "To publish: gh release create v$version `"$archive`" --generate-notes"
 } finally {
     $zip.Dispose()
 }

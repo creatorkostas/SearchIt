@@ -192,8 +192,13 @@ pub fn keys(view: &WebView, proxy: EventLoopProxy<Event>) -> windows_core::Resul
                     let mut key = 0;
                     a.VirtualKey(&mut key)?;
                     if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
-                        && GetKeyState(VK_CONTROL.0 as i32) < 0
-                        && (65..=90).contains(&key)
+                        && (GetKeyState(VK_CONTROL.0 as i32) < 0 || key == VK_F11.0 as u32)
+                        && let Some(name) = match key as u16 {
+                            9 => Some("Tab".to_string()),
+                            48..=57 | 65..=90 => char::from_u32(key).map(String::from),
+                            k if k == VK_F11.0 => Some("F11".to_string()),
+                            _ => None,
+                        }
                     {
                         let combo = format!(
                             "{}{}",
@@ -202,7 +207,7 @@ pub fn keys(view: &WebView, proxy: EventLoopProxy<Event>) -> windows_core::Resul
                             } else {
                                 ""
                             },
-                            char::from_u32(key).unwrap()
+                            name
                         );
                         if crate::shortcuts().borrow().contains(&combo) {
                             a.SetHandled(true)?;
@@ -385,4 +390,375 @@ pub fn wait_for_filters(view: &WebView, done: impl FnOnce() + 'static) -> window
             }
         },
     )
+}
+
+fn hwnd(view: &WebView) -> windows_core::Result<windows::Win32::Foundation::HWND> {
+    let mut hwnd = Default::default();
+    unsafe { view.controller().ParentWindow(&mut hwnd)? };
+    Ok(hwnd)
+}
+pub fn raise(view: &WebView) {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    if let Ok(hwnd) = hwnd(view) {
+        unsafe {
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_TOP),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+    }
+}
+// Pages are native windows and would cover every menu. The interface therefore
+// sits on top, with rounded holes for pages and solid areas for its overlays.
+pub fn shape(bar: &WebView, scale: f64, layout: &Value) {
+    use windows::Win32::Graphics::Gdi::*;
+    let Ok(hwnd) = hwnd(bar) else { return };
+    let region = |r: &Value| unsafe {
+        let n = |i: usize| (r[i].as_f64().unwrap_or_default() * scale).round() as i32;
+        let (x, y, w, h, radius) = (n(0), n(1), n(2), n(3), n(4) * 2);
+        CreateRoundRectRgn(x, y, x + w + 1, y + h + 1, radius, radius)
+    };
+    unsafe {
+        // Generous fixed bounds: a stale edge would hide newly exposed space on resize.
+        let shell = CreateRectRgn(0, 0, 32000, 32000);
+        for (step, mode) in layout["regions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|r| (r, if r[5] == true { RGN_OR } else { RGN_DIFF }))
+        {
+            let part = region(step);
+            CombineRgn(Some(shell), Some(shell), Some(part), mode);
+            let _ = DeleteObject(part.into());
+        }
+        // Windows owns the region after this call.
+        SetWindowRgn(hwnd, Some(shell), true);
+    }
+}
+
+// The first process per profile keeps the event. Later ones signal it and exit.
+pub fn first_instance(
+    name: &str,
+    signal: impl Fn() + Send + 'static,
+) -> windows_core::Result<bool> {
+    use windows::Win32::{
+        Foundation::{ERROR_ALREADY_EXISTS, GetLastError},
+        System::Threading::*,
+        UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow},
+    };
+    unsafe {
+        let event = CreateEventW(None, false, false, &HSTRING::from(name))?;
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            let _ = AllowSetForegroundWindow(ASFW_ANY);
+            SetEvent(event)?;
+            return Ok(false);
+        }
+        let raw = event.0 as usize;
+        std::thread::spawn(move || {
+            let event = windows::Win32::Foundation::HANDLE(raw as *mut _);
+            while WaitForSingleObject(event, INFINITE).0 == 0 {
+                signal();
+            }
+        });
+    }
+    Ok(true)
+}
+
+pub fn toggle_mute(view: &WebView) {
+    unsafe {
+        if let Ok(core) = view.webview().cast::<ICoreWebView2_8>() {
+            let mut muted = BOOL::default();
+            if core.IsMuted(&mut muted).is_ok() {
+                let _ = core.SetIsMuted(!muted.as_bool());
+            }
+        }
+    }
+}
+pub fn clear_data(view: &WebView, done: impl FnOnce(bool) + 'static) -> windows_core::Result<()> {
+    unsafe {
+        view.webview()
+            .cast::<ICoreWebView2_13>()?
+            .Profile()?
+            .cast::<ICoreWebView2Profile2>()?
+            .ClearBrowsingDataAll(&ClearBrowsingDataCompletedHandler::create(Box::new(
+                move |r| {
+                    done(r.is_ok());
+                    Ok(())
+                },
+            )))
+    }
+}
+
+// Everything the address bar and tab strip show about a live page.
+pub fn watch_page(
+    view: &WebView,
+    id: u64,
+    proxy: EventLoopProxy<Event>,
+) -> windows_core::Result<()> {
+    let core = view.webview();
+    let mut token = 0;
+    let send = move |v: Value| {
+        let _ = proxy.send_event(Event::Page(id, v));
+    };
+    unsafe {
+        let tell = send.clone();
+        let place = move |core: Option<ICoreWebView2>| {
+            if let Some(core) = core {
+                let (mut back, mut forward) = (BOOL::default(), BOOL::default());
+                core.CanGoBack(&mut back)?;
+                core.CanGoForward(&mut forward)?;
+                let mut raw = PWSTR::null();
+                core.Source(&mut raw)?;
+                tell(
+                    json!({"back":back.as_bool(),"forward":forward.as_bool(),"url":take_pwstr(raw)}),
+                );
+            }
+            Ok(())
+        };
+        let moved = place.clone();
+        core.add_HistoryChanged(
+            &HistoryChangedEventHandler::create(Box::new(move |core, _| place(core))),
+            &mut token,
+        )?;
+        core.add_SourceChanged(
+            &SourceChangedEventHandler::create(Box::new(move |core, _| moved(core))),
+            &mut token,
+        )?;
+        let tell = send.clone();
+        core.add_NavigationStarting(
+            &NavigationStartingEventHandler::create(Box::new(move |_, _| {
+                tell(json!({"loading":true}));
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        let tell = send.clone();
+        core.add_NavigationCompleted(
+            &NavigationCompletedEventHandler::create(Box::new(move |_, _| {
+                tell(json!({"loading":false}));
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        let tell = send.clone();
+        core.add_ContainsFullScreenElementChanged(
+            &ContainsFullScreenElementChangedEventHandler::create(Box::new(move |core, _| {
+                if let Some(core) = core {
+                    let mut on = BOOL::default();
+                    core.ContainsFullScreenElement(&mut on)?;
+                    tell(json!({"full":on.as_bool()}));
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        let tell = send.clone();
+        core.add_ProcessFailed(
+            &ProcessFailedEventHandler::create(Box::new(move |_, args| {
+                if let Some(args) = args {
+                    let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+                    args.ProcessFailedKind(&mut kind)?;
+                    match kind {
+                        COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED => {
+                            tell(json!({"crashed":true,"exited":true}))
+                        }
+                        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED => {
+                            tell(json!({"crashed":true}))
+                        }
+                        // Frame, GPU and utility processes restart without help.
+                        _ => {}
+                    }
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        if let Ok(core) = core.cast::<ICoreWebView2_8>() {
+            let tell = send.clone();
+            let sound = move |core: Option<ICoreWebView2>| {
+                if let Some(core) = core {
+                    let core = core.cast::<ICoreWebView2_8>()?;
+                    let (mut playing, mut muted) = (BOOL::default(), BOOL::default());
+                    core.IsDocumentPlayingAudio(&mut playing)?;
+                    core.IsMuted(&mut muted)?;
+                    tell(json!({"audio":playing.as_bool(),"muted":muted.as_bool()}));
+                }
+                Ok(())
+            };
+            let muted = sound.clone();
+            core.add_IsDocumentPlayingAudioChanged(
+                &IsDocumentPlayingAudioChangedEventHandler::create(Box::new(move |c, _| sound(c))),
+                &mut token,
+            )?;
+            core.add_IsMutedChanged(
+                &IsMutedChangedEventHandler::create(Box::new(move |c, _| muted(c))),
+                &mut token,
+            )?;
+        }
+        if let Ok(core) = core.cast::<ICoreWebView2_15>() {
+            core.add_FaviconChanged(
+                &FaviconChangedEventHandler::create(Box::new(move |core, _| {
+                    let Some(core) = core else { return Ok(()) };
+                    let core = core.cast::<ICoreWebView2_15>()?;
+                    let tell = send.clone();
+                    core.GetFavicon(
+                        COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG,
+                        &GetFaviconCompletedHandler::create(Box::new(move |_, stream| {
+                            // Icons are stored with the session, so skip oversized ones.
+                            let mut bytes = vec![0u8; 24 * 1024];
+                            let mut size = 0;
+                            if let Some(stream) = stream {
+                                let _ = stream.Read(
+                                    bytes.as_mut_ptr().cast(),
+                                    bytes.len() as u32,
+                                    Some(&mut size),
+                                );
+                            }
+                            if size > 0 && (size as usize) < bytes.len() {
+                                bytes.truncate(size as usize);
+                                tell(json!({"icon":bytes}));
+                            }
+                            Ok(())
+                        })),
+                    )
+                })),
+                &mut token,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+pub fn color_scheme(view: &WebView, dark: Option<bool>) {
+    unsafe {
+        if let Ok(core) = view.webview().cast::<ICoreWebView2_13>()
+            && let Ok(profile) = core.Profile()
+        {
+            let _ = profile.SetPreferredColorScheme(match dark {
+                None => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO,
+                Some(false) => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT,
+                Some(true) => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK,
+            });
+        }
+    }
+}
+
+pub fn alert(text: &str) {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    unsafe {
+        MessageBoxW(
+            None,
+            &HSTRING::from(text),
+            &HSTRING::from("SearchIt"),
+            MB_OK | MB_ICONERROR,
+        );
+    }
+}
+
+/// Waits for the process that started this one to exit after an update.
+pub fn wait_for_exit(pid: u32) {
+    use windows::Win32::{Foundation::CloseHandle, System::Threading::*};
+    unsafe {
+        if let Ok(process) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+            WaitForSingleObject(process, 15_000);
+            let _ = CloseHandle(process);
+        }
+    }
+}
+
+const PROG_ID: &str = "SearchItURL";
+
+pub fn is_default_browser() -> bool {
+    use windows::Win32::UI::Shell::*;
+    let mut id = [0u16; 128];
+    let mut len = id.len() as u32;
+    unsafe {
+        AssocQueryStringW(
+            ASSOCF_NONE,
+            ASSOCSTR_PROGID,
+            &HSTRING::from("https"),
+            None,
+            Some(PWSTR(id.as_mut_ptr())),
+            &mut len,
+        )
+        .is_ok()
+            && String::from_utf16_lossy(&id).trim_end_matches('\0') == PROG_ID
+    }
+}
+
+/// Lists SearchIt as a browser for this Windows user, then opens the Windows page
+/// where the user picks it. Windows does not let programs make that choice.
+pub fn choose_default_browser() -> windows_core::Result<()> {
+    use windows::Win32::{
+        System::Registry::*,
+        UI::{Shell::*, WindowsAndMessaging::SW_SHOWNORMAL},
+    };
+    let exe = std::env::current_exe().map_err(windows_core::Error::from)?;
+    let exe = exe.display();
+    let class = format!(r"Software\Classes\{PROG_ID}");
+    let app = r"Software\Clients\StartMenuInternet\SearchIt";
+    let caps = format!(r"{app}\Capabilities");
+    let icon = format!("{exe},0");
+    for (key, name, value) in [
+        (class.clone(), "", "SearchIt web page"),
+        (class.clone(), "URL Protocol", ""),
+        (format!(r"{class}\DefaultIcon"), "", &icon),
+        (
+            format!(r"{class}\shell\open\command"),
+            "",
+            &format!(r#""{exe}" --open "%1""#),
+        ),
+        (app.into(), "", "SearchIt"),
+        (format!(r"{app}\DefaultIcon"), "", &icon),
+        (
+            format!(r"{app}\shell\open\command"),
+            "",
+            &format!(r#""{exe}""#),
+        ),
+        (caps.clone(), "ApplicationName", "SearchIt"),
+        (
+            caps.clone(),
+            "ApplicationDescription",
+            "A small, fast browser with built-in ad blocking.",
+        ),
+        (caps.clone(), "ApplicationIcon", &icon),
+        (
+            format!(r"{caps}\StartMenu"),
+            "StartMenuInternet",
+            "SearchIt",
+        ),
+        (format!(r"{caps}\URLAssociations"), "http", PROG_ID),
+        (format!(r"{caps}\URLAssociations"), "https", PROG_ID),
+        (r"Software\RegisteredApplications".into(), "SearchIt", &caps),
+    ] {
+        let value: Vec<u16> = value.encode_utf16().chain([0]).collect();
+        unsafe {
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                &HSTRING::from(key),
+                &HSTRING::from(name),
+                REG_SZ.0,
+                Some(value.as_ptr().cast()),
+                (value.len() * 2) as u32,
+            )
+            .ok()?;
+        }
+    }
+    unsafe {
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
+        ShellExecuteW(
+            None,
+            &HSTRING::from("open"),
+            &HSTRING::from("ms-settings:defaultapps?registeredAppUser=SearchIt"),
+            None,
+            None,
+            SW_SHOWNORMAL,
+        );
+    }
+    Ok(())
 }

@@ -30,22 +30,46 @@ When uBlock Origin is enabled, SearchIt lets the extension initialize in its own
 
 ## Desktop controls
 
-- Open the **☰** menu for tab layouts, workspaces, library, import, memory saver, picture-in-picture and keyboard shortcuts. The diamond beside a tab pins it within its workspace. Compact mode hides the strip. Frameless mode hides the Windows title bar.
-- Use **Ctrl+T** to create a tab, **Ctrl+W** to close, **Ctrl+Shift+T** to reopen and **Ctrl+L** to focus the address bar. Change bindings in Shortcuts. Supported bindings are Ctrl plus a letter, optionally with Shift.
+- A new tab shows the address bar in the middle. It docks in the toolbar once a page opens. The **•••** menu holds every command, and the sliders button opens Settings.
+- Tabs live in the sidebar. Drag to reorder, right-click for tab actions, middle-click to close. Pinned tabs become tiles at the top. **Ctrl+Shift+B** hides the sidebar; move the pointer to the left window edge to show it. Settings can also place tabs along the top. Windows narrower than 820 pixels always hide it.
+- Each workspace has a colour. Click the workspace name to switch, recolour, rename or delete. The theme setting covers SearchIt and the pages that support it.
+- Use **Ctrl+T** to create a tab, **Ctrl+W** to close, **Ctrl+Shift+T** to reopen, **Ctrl+L** for the address bar, **Ctrl+Tab** to cycle, **Ctrl+1–9** to jump and **F11** for full screen. Change the letter bindings in Settings.
+- Start SearchIt with an address to open it. A profile runs in one window: launching it again passes the address to the open window.
 - **Ctrl+Shift+S** splits with the most recently used other page. **Alt+Enter** in the address bar opens a Glance overlay. Keep it as a tab or dismiss it. Picture-in-picture targets the first video on the main page and depends on site and WebView2 support.
 - **Ctrl+D** bookmarks, **Ctrl+H** opens history, **Ctrl+J** calls WebView2's download dialog on a loaded page. **Ctrl+Shift+N** opens a private window. Private windows skip session persistence.
 - Workspaces organize tabs. Named container tabs separate WebView2 site data. Reuse a name to share its login across workspaces. The default container is shared. Restoring or hibernating a tab saves its URL and title. **Hibernation discards unsaved forms, in-page state and back history.** The default timeout for background tabs is 15 minutes.
-- The address bar suggests up to seven unique URLs from local bookmarks and history. Use the up and down arrows to select a result, Enter to open it or Alt+Enter to preview it. Pressing Enter without selecting a suggestion uses the typed address or search query. Search defaults to DuckDuckGo. Local shortcuts include !w, !gh, !yt, !g, !ddg, !mdn, !so and !r followed by a query.
-- To import, close the source browser and enter its profile folder under **Import bookmarks and history**. Choose the folder containing Zen's places.sqlite or Helium's Bookmarks and optionally History. The importer reads bookmarks and up to 2,000 recent history rows, flattens folders and deduplicates URLs. It skips passwords, cookies and payment data.
+- The address bar suggests up to seven unique URLs from local bookmarks and history. Use the up and down arrows to select a result, Enter to open it or Alt+Enter to preview it. Pressing Enter without selecting a suggestion uses the typed address or search query. Search defaults to DuckDuckGo and can be changed in Settings. Local shortcuts include !w, !gh, !yt, !g, !ddg, !mdn, !so and !r followed by a query.
+- To import, close the source browser and pick its profile under **Settings → Import**. For another location, enter the folder containing Zen's places.sqlite or Helium's Bookmarks and optionally History. The importer reads bookmarks and up to 2,000 recent history rows, flattens folders and deduplicates URLs. It skips passwords, cookies and payment data.
 - Resting the pointer on a link to another page of the same site fetches that page in advance, so the click opens sooner. The site sees that request even if you never click. Links to other sites are not preloaded because WebView2 prefetches bypass the local filter. Downloads and links whose address suggests an action or redirect, such as signing out, deleting or adding to a cart, are skipped by keyword. Preloading is off in private windows, agent sessions and runs with **--allow** or **--read-only**.
 - At launch and while you type in a blank tab, SearchIt prepares one empty renderer in the current container. This trades a temporary memory increase for a shorter delay after Enter. It sends no typed text to a search provider until you submit. An unused renderer is discarded after 30 seconds, unless full uBlock Origin is enabled. WebView2 and optional uBlock Origin background activity can begin during preparation.
-- SearchIt stores its own desktop state under %LOCALAPPDATA%\SearchIt. Use distinct profile names for simultaneous persistent windows to avoid overwriting the same session.
+- SearchIt stores its own desktop state under %LOCALAPPDATA%\SearchIt. Use distinct profile names for simultaneous persistent windows. A session file that cannot be read is kept as session.damaged.json.
+
+## Default browser
+
+**Settings → Default browser and updates → Choose in Windows** lists SearchIt as a browser for your Windows account and opens the Windows page where you press **Set default**. Windows does not let programs make that choice themselves. Local .htm and .html files stay with their current program. If you move the SearchIt folder, press the button again. Before deleting SearchIt, choose another browser in Windows and run these commands to remove the entry.
+
+```powershell
+Remove-Item -Recurse HKCU:\Software\Classes\SearchItURL, HKCU:\Software\Clients\StartMenuInternet\SearchIt
+Remove-ItemProperty HKCU:\Software\RegisteredApplications SearchIt
+```
+
+## Updates
+
+The desktop window asks GitHub for the latest release shortly after launch and once a day. The request carries no identifier, but GitHub sees your IP address. Turn it off in Settings. Agent and private sessions never check by themselves. Nothing is downloaded until you choose **Update**. SearchIt then replaces its own files and starts the new version when you choose **Restart** or next open it. If a step fails, the previous files are put back. The folder must be writable. Downloads use HTTPS from GitHub but are not signed, so the safety of an update depends on the GitHub account that publishes it.
+
+To publish a release:
+
+1. Raise **version** in Cargo.toml and run **cargo build --release**, which also updates Cargo.lock.
+2. Run **.\scripts\package.ps1**, commit and push.
+3. Run the **gh release create** command it prints, or create a release on GitHub with the tag **v** plus that version and attach **SearchIt-Windows-x64.zip** under that exact name.
+
+Drafts and pre-releases are not offered. The repository must be public and match **repository** in Cargo.toml.
 
 ## Protection and networking
 
 Local filtering uses adblock-rust with EasyList and EasyPrivacy from the downloaded archive, supplemented by an embedded host denylist, site-specific CSS rules, common banner selectors and reduced hardware attribute precision. Banner hiding does not choose cookie consent. Fingerprint protection is limited to reported memory and CPU count.
 
-To enable the **full uBlock Origin extension**, click **Shield → Enable full uBlock Origin and its network updates**. On a loaded tab, click **uBO → Open uBlock dashboard** for filters, rules and settings. Switching modes reloads tabs with separate cookies. The extension can fetch updates independently. SearchIt does not send telemetry or remote address suggestions. WebView2 and loaded sites can make their own connections.
+To enable the **full uBlock Origin extension**, turn on **Settings → uBlock Origin**. On a loaded tab, open its dashboard from the same section for filters, rules and settings. Switching modes reloads tabs with separate cookies. The extension can fetch updates independently. SearchIt does not send telemetry or remote address suggestions. Its only request of its own is the update check described above. WebView2 and loaded sites can make their own connections.
 
 The extension is the original Manifest V2 package. The installed runtime loaded its background page and dashboard, but extension-only filtering failed the local ad-image test. SearchIt therefore keeps its own network filtering active, including on sites trusted in the extension. There is no guarantee of Helium parity, native toolbar popup support, or compatibility after a WebView2 update.
 
@@ -120,6 +144,8 @@ node tests/blocking.mjs
 node tests/desktop.mjs
 node tests/speed.mjs
 node tests/preload.mjs
+node tests/interface.mjs
+node tests/update.mjs
 .\scripts\benchmark.ps1
 .\scripts\benchmark.ps1 -WithView
 ```
