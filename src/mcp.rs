@@ -34,6 +34,8 @@ pub enum Event {
     /// No encrypted connection. The flag says whether an error page took the place of the last page.
     Insecure(u64, String, bool),
     Step(u64, Value),
+    /// Newer filter lists are ready.
+    Lists,
     Launch,
     Update(Value),
     Picked(Value, std::path::PathBuf),

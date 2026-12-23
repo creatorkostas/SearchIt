@@ -1,0 +1,78 @@
+// Runs before any script of the page: applies what the filter lists say about this site.
+(()=>{
+ const host=window.chrome?.webview?.hostObjects
+ if(!host||!/^https?:$/.test(location.protocol))return
+ let found
+ try{found=JSON.parse(host.sync.searchit.rules(location.href))}catch{}
+ if(!found)return
+ const {css,rules,calls,generic}=found
+ if(calls.length)(()=>{
+  const scriptletGlobals={}
+  /*SCRIPTLETS*/
+ })()
+ const sheet=new CSSStyleSheet()
+ sheet.replaceSync(css)
+ // Pages may replace the list of sheets, so this is checked again after changes.
+ const attach=()=>{if(!document.adoptedStyleSheets.includes(sheet))document.adoptedStyleSheets=[...document.adoptedStyleSheets,sheet]}
+ const add=rule=>{try{sheet.insertRule(rule,sheet.cssRules.length)}catch{}}
+ const pattern=s=>{const m=/^\/(.+)\/([a-z]*)$/s.exec(s);return m?new RegExp(m[1],m[2]):new RegExp(s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'))}
+ const styled=pseudo=>arg=>{
+  const i=arg.indexOf(':'),name=arg.slice(0,i).trim(),value=arg.slice(i+1).trim(),re=/^\/.+\/[a-z]*$/.test(value)?pattern(value):null
+  return e=>{const now=getComputedStyle(e,pseudo).getPropertyValue(name);return (re?re.test(now):now===value)?[e]:[]}
+ }
+ const steps={
+  'css-selector':arg=>e=>{
+   if(/^\s*[>\s]/.test(arg))return [...e.querySelectorAll(':scope'+arg)]
+   if(/^\s*[+~]/.test(arg))return e.parentElement?[...e.parentElement.querySelectorAll(`:scope>:nth-child(${1+[...e.parentElement.children].indexOf(e)})${arg}`)]:[]
+   return e.matches(arg)?[e]:[]
+  },
+  'has-text':arg=>{const re=pattern(arg);return e=>re.test(e.textContent)?[e]:[]},
+  'matches-attr':arg=>{
+   const [,name,value]=/^("[^"]*"|[^=]*)(?:=(.*))?$/s.exec(arg).map(s=>s?.replace(/^"(.*)"$/s,'$1')),n=/^\/.+\/[a-z]*$/.test(name)?pattern(name):null,v=value===undefined?null:pattern(value)
+   return e=>[...e.attributes].some(a=>(n?n.test(a.name):a.name===name)&&(!v||(/^\//.test(value)?v.test(a.value):a.value===value)))?[e]:[]
+  },
+  'matches-css':styled(null),'matches-css-before':styled('::before'),'matches-css-after':styled('::after'),
+  'matches-path':arg=>{const re=pattern(arg);return e=>re.test(location.pathname+location.search)?[e]:[]},
+  'min-text-length':arg=>e=>e.textContent.length>=+arg?[e]:[],
+  'upward':arg=>e=>{
+   if(!/^\d+$/.test(arg)){const up=e.parentElement?.closest(arg);return up?[up]:[]}
+   for(let i=+arg;i>0&&e;i--)e=e.parentElement
+   return e?[e]:[]
+  },
+  'xpath':arg=>e=>{const r=document.evaluate(arg,e,null,XPathResult.ORDERED_NODE_SNAPSHOT_TYPE,null);return Array.from({length:r.snapshotLength},(_,i)=>r.snapshotItem(i)).filter(n=>n.nodeType===1)}
+ }
+ const actions={
+  remove:()=>e=>e.remove(),
+  style:arg=>e=>{if(!e.style.cssText.endsWith(arg))e.style.cssText+=';'+arg},
+  'remove-attr':arg=>e=>e.removeAttribute(arg),
+  'remove-class':arg=>e=>e.classList.remove(arg)
+ }
+ const jobs=[]
+ for(const {selector,action} of rules){
+  const [first,...rest]=selector,plain=first.type==='css-selector'
+  if(plain&&!rest.length&&action?.type==='style'){add(`${first.arg}{${action.arg}}`);continue}
+  try{
+   const chain=(plain?rest:selector).map(s=>steps[s.type](s.arg)),act=action?actions[action.type](action.arg):e=>e.style.setProperty('display','none','important')
+   jobs.push(()=>{let found=[...document.querySelectorAll(plain?first.arg:'*')];for(const step of chain)found=[...new Set(found.flatMap(step))];found.forEach(act)})
+  }catch{}
+ }
+ const run=()=>{attach();for(const job of jobs)try{job()}catch{}}
+ // Most lists only name classes and ids. SearchIt knows which of them to hide.
+ const seen=new Set()
+ const survey=nodes=>{
+  const classes=[],ids=[],note=(s,list,mark)=>{if(s&&!seen.has(mark+s)){seen.add(mark+s);list.push(s)}}
+  for(const n of nodes)if(n.nodeType===1||n.nodeType===9)for(const e of [n,...n.querySelectorAll('[id],[class]')]){
+   if(e.nodeType!==1)continue
+   note(e.getAttribute('id'),ids,'#');for(const c of e.classList)note(c,classes,'.')
+  }
+  if(classes.length||ids.length)host.searchit.hide(location.href,JSON.stringify([classes,ids])).then(s=>JSON.parse(s)?.forEach(s=>add(s+'{display:none!important}'))).catch(()=>{})
+ }
+ let fresh=new Set(),timer
+ const work=()=>{timer=null;const nodes=fresh;fresh=new Set();if(generic)survey(nodes);run()}
+ attach()
+ new MutationObserver(list=>{
+  for(const m of list)if(m.type==='attributes')fresh.add(m.target);else for(const n of m.addedNodes)fresh.add(n)
+  timer??=setTimeout(work,document.readyState==='loading'?20:100)
+ }).observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:['class','id']})
+ addEventListener('DOMContentLoaded',()=>{fresh.add(document);clearTimeout(timer);work()},{once:true})
+})()

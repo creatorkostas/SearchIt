@@ -9,8 +9,8 @@ const server=createServer(async(req,res)=>{
   res.setHeader('Cache-Control','no-store')
   if(req.url.startsWith('/image')){
     if(req.url.includes('slow'))await delay(1200)
-    res.setHeader('Content-Type','image/svg+xml')
-    return res.end('<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"/>')
+    res.setHeader('Content-Type','image/png')
+    return res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==','base64'))
   }
   res.setHeader('Content-Type','text/html')
   const count=req.url.includes('slow')?1:req.url.startsWith('/many')?160:0

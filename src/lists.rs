@@ -1,0 +1,388 @@
+//! The filter lists of the built-in blocker: the ones uBlock Origin uses by default, compiled for
+//! adblock-rust and refreshed once a day.
+use adblock::{
+    Engine, FilterSet,
+    lists::{FilterFormat, ParseOptions},
+    resources::{PermissionMask, Resource},
+};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime},
+};
+
+/// Where each list is in the uBlock Origin package and where its newest version is.
+const LISTS: [(&str, &str); 9] = [
+    (
+        "ublock/filters.min.txt",
+        "https://ublockorigin.github.io/uAssetsCDN/filters/filters.min.txt",
+    ),
+    (
+        "ublock/badware.min.txt",
+        "https://ublockorigin.github.io/uAssetsCDN/filters/badware.min.txt",
+    ),
+    (
+        "ublock/privacy.min.txt",
+        "https://ublockorigin.github.io/uAssetsCDN/filters/privacy.min.txt",
+    ),
+    (
+        "ublock/quick-fixes.min.txt",
+        "https://ublockorigin.github.io/uAssetsCDN/filters/quick-fixes.min.txt",
+    ),
+    (
+        "ublock/unbreak.min.txt",
+        "https://ublockorigin.github.io/uAssetsCDN/filters/unbreak.min.txt",
+    ),
+    (
+        "thirdparties/easylist/easylist.txt",
+        "https://ublockorigin.pages.dev/thirdparties/easylist.txt",
+    ),
+    (
+        "thirdparties/easylist/easyprivacy.txt",
+        "https://ublockorigin.pages.dev/thirdparties/easyprivacy.txt",
+    ),
+    (
+        "thirdparties/urlhaus-filter/urlhaus-filter-online.txt",
+        "https://curbengh.github.io/malware-filter/urlhaus-filter-vivaldi-online.txt",
+    ),
+    (
+        "thirdparties/pgl.yoyo.org/as/serverlist",
+        "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=1&mimetype=plaintext",
+    ),
+];
+/// Only uBlock Origin's own lists may use the scriptlets that need trust.
+const TRUSTED: PermissionMask = PermissionMask::from_bits(1);
+const FULL: &str = "filters-full.bin";
+const POPUPS: &str = "filters-popups.bin";
+const BASIC: &str = "filters-1.77.4.bin";
+
+pub struct Engines {
+    /// Requests, and what to hide or run in a page.
+    pub main: Engine,
+    /// The rules for new windows. They would block ordinary pages in the main engine.
+    pub popups: Option<Engine>,
+}
+pub fn beside_exe() -> Option<PathBuf> {
+    Some(std::env::current_exe().ok()?.parent()?.to_path_buf())
+}
+/// Debug builds keep downloaded lists beside the program, away from the user's.
+fn updated() -> Option<PathBuf> {
+    if cfg!(debug_assertions) {
+        return Some(beside_exe()?.join("filter-updates"));
+    }
+    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("SearchIt/filters"))
+}
+fn read(path: &Path) -> Option<Engine> {
+    let mut engine = Engine::default();
+    engine.deserialize(&fs::read(path).ok()?).ok()?;
+    Some(engine)
+}
+fn pair(dir: &Path) -> Option<(Engine, Engine)> {
+    Some((read(&dir.join(FULL))?, read(&dir.join(POPUPS))?))
+}
+pub fn load(full: bool) -> Option<Engines> {
+    let root = beside_exe()?;
+    let assets = root.join("uBlock0.chromium/assets");
+    let text = |name: &str| fs::read_to_string(assets.join(name)).ok();
+    if !full {
+        let main = read(&root.join(BASIC)).or_else(|| {
+            let engine =
+                Engine::new_with_list_text(format!("{}\n{}", text(LISTS[5].0)?, text(LISTS[6].0)?));
+            let _ = fs::write(root.join(BASIC), engine.serialize());
+            Some(engine)
+        })?;
+        return Some(Engines { main, popups: None });
+    }
+    let (mut main, popups) = updated()
+        .and_then(|dir| pair(&dir))
+        .or_else(|| pair(&root))
+        .or_else(|| {
+            let lists = LISTS
+                .iter()
+                .map(|(name, _)| text(name))
+                .collect::<Option<Vec<_>>>()?;
+            let _ = save(&root, &compile(lists));
+            pair(&root)
+        })?;
+    if let Ok(bytes) = fs::read(root.join("ubo-resources.json")) {
+        main.use_resources(serde_json::from_slice::<Vec<Resource>>(&bytes).unwrap_or_default());
+    }
+    Some(Engines {
+        main,
+        popups: Some(popups),
+    })
+}
+fn compile(lists: Vec<String>) -> [Vec<u8>; 2] {
+    let (mut main, mut popups) = (FilterSet::default(), FilterSet::default());
+    for (i, text) in lists.into_iter().enumerate() {
+        let mut options = ParseOptions::default();
+        if i < 5 {
+            options.permissions = TRUSTED;
+        }
+        if i == 8 {
+            options.format = FilterFormat::Hosts;
+            main.add_filter_list(text, options);
+            continue;
+        }
+        let (rules, windows) = translate(&text);
+        main.add_filter_list(rules, options);
+        popups.add_filter_list(windows, options);
+    }
+    [main, popups].map(|set| Engine::new_with_filter_set(set).serialize())
+}
+fn save(dir: &Path, [main, popups]: &[Vec<u8>; 2]) -> std::io::Result<()> {
+    fs::create_dir_all(dir)?;
+    // Another window may read these files right now.
+    for (name, bytes) in [(FULL, main), (POPUPS, popups)] {
+        let temp = dir.join(format!("{name}.{}", std::process::id()));
+        fs::write(&temp, bytes)?;
+        fs::rename(temp, dir.join(name))?;
+    }
+    Ok(())
+}
+/// Downloads newer lists when the last ones are a day old. Returns whether there are any.
+pub fn update() -> Result<bool, String> {
+    let dir = updated().ok_or("Missing LOCALAPPDATA")?;
+    let fresh = fs::metadata(dir.join(FULL))
+        .and_then(|m| m.modified())
+        .is_ok_and(|t| {
+            SystemTime::now()
+                .duration_since(t)
+                .is_ok_and(|age| age < Duration::from_secs(86400))
+        });
+    if fresh {
+        return Ok(false);
+    }
+    // Tests must not contact the real servers.
+    let base = cfg!(debug_assertions).then(|| std::env::var("SEARCHIT_LISTS_URL"));
+    if matches!(base, Some(Err(_))) {
+        return Ok(false);
+    }
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let mut lists = Vec::new();
+    for (name, url) in LISTS {
+        let url = match &base {
+            Some(Ok(base)) => format!("{base}/{name}"),
+            _ => url.to_owned(),
+        };
+        let bytes = crate::update::curl(&dir, &url, &["--compressed", "--max-time", "120"])?;
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        // An error page or a cut file must not switch the blocking off.
+        if text.lines().count() < 40 || text.trim_start().starts_with('<') {
+            return Err(format!("{name} is not a filter list"));
+        }
+        lists.push(text);
+    }
+    save(&dir, &compile(lists)).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+/// Whether a condition such as `env_chromium && !env_mobile` holds here.
+fn holds(condition: &str) -> bool {
+    let c = condition.trim();
+    let mut depth = 0;
+    for op in ["||", "&&"] {
+        for (i, ch) in c.char_indices() {
+            match ch {
+                '(' => depth += 1,
+                ')' => depth -= 1,
+                _ if depth == 0 && c[i..].starts_with(op) => {
+                    let (a, b) = (holds(&c[..i]), holds(&c[i + 2..]));
+                    return if op == "||" { a || b } else { a && b };
+                }
+                _ => {}
+            }
+        }
+    }
+    if let Some(rest) = c.strip_prefix('!') {
+        return !holds(rest);
+    }
+    if let Some(inner) = c.strip_prefix('(').and_then(|c| c.strip_suffix(')')) {
+        return holds(inner);
+    }
+    matches!(c, "ext_ublock" | "env_chromium" | "cap_user_stylesheet")
+}
+const TYPES: &[&str] = &[
+    "script",
+    "image",
+    "stylesheet",
+    "css",
+    "xmlhttprequest",
+    "xhr",
+    "subdocument",
+    "frame",
+    "document",
+    "doc",
+    "font",
+    "media",
+    "object",
+    "other",
+    "ping",
+    "websocket",
+    "all",
+];
+/// Rewrites a uBlock Origin list for adblock-rust: page rules, and rules for new windows.
+fn translate(text: &str) -> (String, String) {
+    let (mut rules, mut windows) = (String::new(), String::new());
+    // Whether each open "!#if" applies.
+    let mut open: Vec<bool> = vec![];
+    for line in text.lines().map(str::trim) {
+        if let Some(condition) = line.strip_prefix("!#if ") {
+            open.push(holds(condition));
+        } else if line.starts_with("!#else") {
+            if let Some(last) = open.last_mut() {
+                *last = !*last;
+            }
+        } else if line.starts_with("!#endif") {
+            open.pop();
+        } else if line.is_empty() || line.starts_with('!') || open.contains(&false) {
+            continue;
+        } else if ["##", "#@#", "#?#", "#@?#", "#$#"]
+            .iter()
+            .any(|s| line.contains(s))
+        {
+            rules.push_str(line);
+            rules.push('\n');
+        } else {
+            let (page, window) = network(line);
+            for (out, rule) in [(&mut rules, page), (&mut windows, window)] {
+                if let Some(rule) = rule {
+                    out.push_str(&rule);
+                    out.push('\n');
+                }
+            }
+        }
+    }
+    (rules, windows)
+}
+fn network(line: &str) -> (Option<String>, Option<String>) {
+    let split = line.rfind('$').filter(|i| {
+        line[i + 1..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '~' || c == '_')
+    });
+    let Some(at) = split else {
+        return (Some(line.to_owned()), None);
+    };
+    let (pattern, options) = (&line[..at], &line[at + 1..]);
+    // The reason is only shown to people. It comes last and may hold commas.
+    let options = options.find("reason=").map_or(options, |i| &options[..i]);
+    let hosts = |list: &str| {
+        list.split('|')
+            .map(|h| format!("~{h}"))
+            .collect::<Vec<_>>()
+            .join("|")
+    };
+    let mut to = String::new();
+    let mut kept: Vec<String> = vec![];
+    let mut popup = false;
+    for option in options.split(',').filter(|o| !o.is_empty()) {
+        if let Some(list) = option.strip_prefix("denyallow=") {
+            to = format!("{to}|{}", hosts(list));
+        } else if let Some(list) = option.strip_prefix("to=") {
+            to = format!("{to}|{list}");
+        } else {
+            match option {
+                "popup" => popup = true,
+                "~popup" | "_" => {}
+                "strict3p" => kept.push("3p".into()),
+                _ => kept.push(option.into()),
+            }
+        }
+    }
+    if !to.is_empty() {
+        kept.push(format!("to={}", &to[1..]));
+    }
+    let typed = |o: &String| TYPES.contains(&o.trim_start_matches('~'));
+    let all = kept.iter().any(|o| o == "all");
+    let rule = |options: Vec<String>| {
+        if options.is_empty() {
+            pattern.to_owned()
+        } else {
+            format!("{pattern}${}", options.join(","))
+        }
+    };
+    let window = (popup || all).then(|| {
+        let mut options: Vec<_> = kept.iter().filter(|o| !typed(o)).cloned().collect();
+        options.push("document".into());
+        rule(options)
+    });
+    let page = (!popup || kept.iter().any(typed)).then(|| rule(kept));
+    (page, window)
+}
+
+#[test]
+fn translates_ublock_rules() {
+    let both = |s: &str| {
+        let (a, b) = translate(s);
+        (a.trim().to_owned(), b.trim().to_owned())
+    };
+    assert_eq!(
+        both("||a.com^$popup,3p"),
+        ("".into(), "||a.com^$3p,document".into())
+    );
+    assert_eq!(
+        both("||a.com^$script,popup"),
+        ("||a.com^$script".into(), "||a.com^$document".into())
+    );
+    assert_eq!(
+        both("||a.com^$all,reason=Bad, really"),
+        ("||a.com^$all".into(), "||a.com^$document".into())
+    );
+    assert_eq!(
+        both("*$script,denyallow=b.c|d.e,domain=f.g").0,
+        "*$script,domain=f.g,to=~b.c|~d.e"
+    );
+    assert_eq!(both("/ad[0-9]+$/").0, "/ad[0-9]+$/");
+    assert_eq!(both("!#if env_mobile || (env_firefox && ext_ublock)\na\n!#else\nb\n!#if !env_chromium\nc\n!#endif\n!#endif\nd").0, "b\nd");
+}
+#[test]
+fn blocks_what_ublock_blocks() {
+    use adblock::request::Request;
+    let text = "||ads.test^$script,redirect=noop.js\n||pop.test^$popup\n*$script,3p,denyallow=cdn.test,domain=site.test\n\
+        ||track.test^$removeparam=utm\nsite.test##+js(set-constant, adsOn, false)\nsite.test##.promo:has-text(Ad)\n##.banner\n".to_owned()
+        + &"||filler.test^\n".repeat(3);
+    let [main, popups] = compile(vec![text]);
+    let engine = |bytes: &[u8]| {
+        let mut e = Engine::default();
+        e.deserialize(bytes).unwrap();
+        e
+    };
+    let (mut main, popups) = (engine(&main), engine(&popups));
+    let resource = |name: &str, text: &str| {
+        serde_json::from_value::<Resource>(serde_json::json!({"name":name,"kind":{"mime":"application/javascript"},"content":text})).unwrap()
+    };
+    // "function set(){}" and "0" in base64.
+    main.use_resources([
+        resource("set-constant.js", "ZnVuY3Rpb24gc2V0KCl7fQ=="),
+        resource("noop.js", "MA=="),
+    ]);
+    let check = |e: &Engine, url: &str, kind: &str| {
+        e.check_network_request(&Request::new(url, "https://site.test/", kind, "get").unwrap())
+    };
+    let ad = check(&main, "https://ads.test/a.js", "script");
+    assert!(
+        ad.should_block()
+            && ad
+                .redirect
+                .is_some_and(|r| r.starts_with("data:application/javascript"))
+    );
+    assert!(check(&popups, "https://pop.test/", "document").should_block());
+    assert!(!check(&main, "https://pop.test/", "document").should_block());
+    assert!(check(&main, "https://other.test/x.js", "script").should_block());
+    assert!(!check(&main, "https://cdn.test/x.js", "script").should_block());
+    assert!(
+        check(&main, "https://track.test/?utm=1&a=2", "document")
+            .rewritten_url
+            .is_some()
+    );
+    let page = main.url_cosmetic_resources("https://site.test/");
+    assert!(
+        page.injected_script.contains(r#"set("adsOn", "false")"#),
+        "{}",
+        page.injected_script
+    );
+    assert_eq!(page.procedural_actions.len(), 1);
+    assert_eq!(
+        main.hidden_class_id_selectors(["banner"], [""], &page.exceptions),
+        [".banner"]
+    );
+}

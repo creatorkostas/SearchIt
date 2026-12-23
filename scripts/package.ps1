@@ -13,12 +13,19 @@ $files = @(
     (Join-Path $PSScriptRoot 'SearchIt Fast.cmd')
     (Join-Path $PSScriptRoot 'SearchIt Light Pages.cmd')
 )
-$cache=Join-Path $release 'filters-1.77.4.bin'
-if (Test-Path $cache) { $files+=$cache }
+# searchit.exe compiles the filters when it first needs them, so run it once before packaging.
+$blocker = 'filters-full.bin','filters-popups.bin','ubo-resources.json','ubo-scriptlets.js'
+foreach ($name in $blocker) {
+    $file = Join-Path $release $name
+    if (!(Test-Path $file)) { throw "Missing $name. Run scripts\get-ubo.ps1, then node tests/blocking.mjs target/release/searchit.exe." }
+    $files += $file
+}
+$basic = Join-Path $release 'filters-1.77.4.bin'
+if (Test-Path $basic) { $files += $basic }
 Compress-Archive -LiteralPath $files -DestinationPath $archive -Force
 $zip = [System.IO.Compression.ZipFile]::OpenRead($archive)
 try {
-    foreach ($entry in 'searchit.exe','SearchIt Fast.cmd','SearchIt Light Pages.cmd','uBlock0.chromium/manifest.json','uBlock0.chromium/LICENSE.txt','uBlock0.chromium/assets/thirdparties/easylist/easylist.txt','README.md') {
+    foreach ($entry in 'searchit.exe','SearchIt Fast.cmd','SearchIt Light Pages.cmd','uBlock0.chromium/manifest.json','uBlock0.chromium/LICENSE.txt','uBlock0.chromium/assets/thirdparties/easylist/easylist.txt','README.md' + $blocker) {
         if (!$zip.GetEntry($entry)) { throw "Missing $entry" }
     }
     Get-Item $archive | Select-Object FullName,Length

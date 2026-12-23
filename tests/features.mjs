@@ -87,14 +87,18 @@ async function main(){
   await j('flush()');await delay(400)
  }finally{await a.stop()}
 }
-// A profile from before uBlock was the default keeps its sign-ins, so it stays off there.
+// A profile that used the extension moves to the built-in lists once, with its sign-ins, and can go back.
 async function older(){
- const root=profileRoot('featureOlder');rmSync(root,{recursive:true,force:true});mkdirSync(root,{recursive:true});writeFileSync(join(root,'session.json'),'{"tabs":[]}')
- const a=await start(exe,'featureOlder',{keep:true})
- try{ok('older profile stays off',await a.shell.js('state.extension')===false)}finally{await a.stop()}
+ const root=profileRoot('featureOlder');rmSync(root,{recursive:true,force:true});mkdirSync(root,{recursive:true});writeFileSync(join(root,'session.json'),'{"tabs":[],"extension":true}')
+ const a=await start(exe,'featureOlder',{keep:true}),j=a.shell.js
+ try{
+  ok('older profile moves over',await j('!state.extension&&state.full&&state.site'),await j('JSON.stringify([state.extension,state.full,state.site])'))
+  await j(`open('${u}moved')`);await until('page after the move',()=>j(`active().title==='/moved'&&!active().loading`));ok('sign-ins stay',!!await (await a.connect('site-default',t=>t.url.endsWith('/moved'))).js('document.title'))
+  await j('protect(true)');await until('extension returns',()=>j(`state.extension&&active().ubo&&active().title==='/moved'`),200)
+ }finally{await a.stop()}
 }
 async function ubo(){
- const a=await start(exe,'featureUbo'),j=x=>a.shell.js(x)
+ const a=await start(exe,'featureUbo',{args:['--ubo']}),j=x=>a.shell.js(x)
  try{
   await j(`open('${u}first')`);await until('uBlock page',()=>j(`active().title==='/first'&&active().ubo`),200)
   await j(`nav('ubo')`);await delay(1500)

@@ -277,14 +277,41 @@ pub fn files_dialog(view: &WebView, allow: bool) -> windows_core::Result<()> {
     )
 }
 
-fn enabled_id(ext: &ICoreWebView2BrowserExtension) -> Option<String> {
+fn extension_id(ext: &ICoreWebView2BrowserExtension) -> Option<(String, bool)> {
     unsafe {
         let mut enabled = BOOL::default();
         let mut raw = PWSTR::null();
         ext.IsEnabled(&mut enabled).ok()?;
         ext.Id(&mut raw).ok()?;
-        let id = take_pwstr(raw);
-        enabled.as_bool().then_some(id)
+        Some((take_pwstr(raw), enabled.as_bool()))
+    }
+}
+/// Switches an extension of this profile off. It keeps its settings for later.
+pub fn stop_extension(view: &WebView) -> windows_core::Result<()> {
+    unsafe {
+        view.webview()
+            .cast::<ICoreWebView2_13>()?
+            .Profile()?
+            .cast::<ICoreWebView2Profile7>()?
+            .GetBrowserExtensions(&ProfileGetBrowserExtensionsCompletedHandler::create(
+                Box::new(|_, list| {
+                    let Some(list) = list else { return Ok(()) };
+                    let mut count = 0;
+                    list.Count(&mut count)?;
+                    for i in 0..count {
+                        let ext = list.GetValueAtIndex(i)?;
+                        if extension_id(&ext).is_some_and(|(_, on)| on) {
+                            ext.Enable(
+                                false,
+                                &BrowserExtensionEnableCompletedHandler::create(Box::new(|_| {
+                                    Ok(())
+                                })),
+                            )?;
+                        }
+                    }
+                    Ok(())
+                }),
+            ))
     }
 }
 // Adding an installed extension again restarts it, so reuse the copy in the
@@ -322,16 +349,35 @@ pub fn extension(
                 if let (Some(known), Some(list)) = (known, list) {
                     list.Count(&mut count)?;
                     for i in 0..count {
-                        if enabled_id(&list.GetValueAtIndex(i)?).as_ref() == Some(&known) {
-                            callback(known);
-                            return Ok(());
+                        let ext = list.GetValueAtIndex(i)?;
+                        match extension_id(&ext) {
+                            Some((id, true)) if id == known => {
+                                callback(known);
+                                return Ok(());
+                            }
+                            Some((id, false)) if id == known => {
+                                return ext.Enable(
+                                    true,
+                                    &BrowserExtensionEnableCompletedHandler::create(Box::new(
+                                        move |on| {
+                                            callback(on.map(|_| known).unwrap_or_default());
+                                            Ok(())
+                                        },
+                                    )),
+                                );
+                            }
+                            _ => {}
                         }
                     }
                 }
                 installer.AddBrowserExtension(
                     &HSTRING::from(path.as_path()),
                     &ProfileAddBrowserExtensionCompletedHandler::create(Box::new(move |_, ext| {
-                        let id = ext.as_ref().and_then(enabled_id).unwrap_or_default();
+                        let id = ext
+                            .as_ref()
+                            .and_then(extension_id)
+                            .filter(|(_, on)| *on)
+                            .map_or(String::new(), |(id, _)| id);
                         if !id.is_empty() {
                             // Without the marker, the next launch only reinstalls.
                             let _ = std::fs::write(marker, format!("{id}\n{source}"));
@@ -389,11 +435,16 @@ pub fn keys(view: &WebView, proxy: EventLoopProxy<Event>) -> windows_core::Resul
     }
     Ok(())
 }
-pub fn low_memory(view: &WebView) {
+/// Low lets the runtime drop caches and swap a page out, so keep it for pages nobody looks at.
+pub fn low_memory(view: &WebView, low: bool) {
     // Older runtimes can continue without this hint.
     unsafe {
         if let Ok(core) = view.webview().cast::<ICoreWebView2_19>() {
-            let _ = core.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
+            let _ = core.SetMemoryUsageTargetLevel(if low {
+                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+            } else {
+                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+            });
         }
     }
 }

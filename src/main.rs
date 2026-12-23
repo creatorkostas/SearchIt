@@ -5,6 +5,7 @@ mod agent;
 mod bench;
 mod block;
 mod import;
+mod lists;
 mod mcp;
 mod native;
 mod passwords;
@@ -136,7 +137,10 @@ struct Browser {
     agent: bool,
     download: Option<PathBuf>,
     popup: bool,
+    /// Whether the uBlock Origin extension filters instead of the built-in lists.
     ubo: bool,
+    /// Whether pages live in the folder that can hold the extension.
+    site: bool,
     dark: Option<bool>,
     smartscreen: bool,
     passwords: bool,
@@ -148,7 +152,7 @@ struct Browser {
 }
 impl Browser {
     fn folder(&self, container: &str) -> PathBuf {
-        page_folder(&self.root, self.ubo, container)
+        page_folder(&self.root, self.site, container)
     }
     /// The folder of a container named by the interface.
     fn profile(&self, a: &Value) -> Result<PathBuf, String> {
@@ -196,6 +200,9 @@ impl Browser {
         let policy = self.policy.clone();
         let popup = self.popup;
         let popup_policy = policy.clone();
+        let ubo = self.ubo;
+        let opener = Rc::new(RefCell::new(String::new()));
+        let at = opener.clone();
         let downloads = self.download.clone();
         let agent = self.agent;
         let files = !agent && policy.allow.is_empty() && !policy.readonly;
@@ -213,7 +220,7 @@ impl Browser {
             init.push_str(include_str!("typed.js"));
         }
         let builder = WebViewBuilder::new_with_web_context(&mut context)
-            .with_browser_extensions_enabled(self.ubo)
+            .with_browser_extensions_enabled(self.site)
             .with_incognito(self.private)
             .with_visible(false)
             .with_initialization_script_for_main_only(init, false)
@@ -227,12 +234,16 @@ impl Browser {
                 let _ = pt.send_event(Cmd::Title(id, s));
             })
             .with_new_window_req_handler(move |s, features| {
+                let unwanted = if ubo {
+                    block::blocked_url(&s)
+                } else {
+                    block::popup(&s, &at.borrow())
+                };
+                if unwanted {
+                    return NewWindowResponse::Deny;
+                }
                 // Sign-in flows open sized popups and need window.opener to report back.
-                if !agent
-                    && features.size.is_some()
-                    && popup_policy.permits(&s)
-                    && !block::blocked_url(&s)
-                {
+                if !agent && features.size.is_some() && popup_policy.permits(&s) {
                     return NewWindowResponse::Allow;
                 }
                 if (popup || agent) && web_url(&s) {
@@ -241,6 +252,7 @@ impl Browser {
                 NewWindowResponse::Deny
             })
             .with_on_page_load_handler(move |state, s| {
+                opener.replace(s.clone());
                 if !agent && matches!(state, PageLoadEvent::Finished) && s != "about:blank" {
                     let _ = p.send_event(Cmd::Loaded(id, None, s));
                 }
@@ -300,7 +312,7 @@ impl Browser {
         if let Some((_, w)) = warm {
             w.borrow_mut().close();
         }
-        native::low_memory(&view);
+        native::low_memory(&view, true);
         native::color_scheme(&view, self.dark);
         if std::env::args().any(|a| a == "--light-pages") {
             native::cdp(
@@ -311,7 +323,10 @@ impl Browser {
             )
             .map_err(|e| e.to_string())?;
         }
-        block::install(&view, self.policy.clone()).map_err(|e| e.to_string())?;
+        block::install(&view, self.policy.clone(), !self.ubo).map_err(|e| e.to_string())?;
+        if self.site && !self.ubo {
+            let _ = native::stop_extension(&view);
+        }
         let log = native::Log::default();
         let busy = native::Busy::default();
         let attempt = Rc::new(secure::Attempt::default());
@@ -467,7 +482,7 @@ impl Browser {
                     }
                     state.flatten()
                 };
-                self.emit(json!(["init", saved, self.private, self.ubo, start_page()]));
+                self.emit(json!(["init", saved, self.private, self.ubo, start_page(), self.site]));
                 self.window
                     .set_visible(!std::env::args().any(|a| a == "--test-ui"));
             }
@@ -482,6 +497,7 @@ impl Browser {
                 if self.ubo != enabled {
                     self.tabs.clear();
                     self.ubo = enabled;
+                    self.site |= enabled;
                 }
             }
             "hidden" => {
@@ -489,6 +505,23 @@ impl Browser {
                 for t in self.tabs.values() {
                     let _ = native::hide_removed(&wry::WebViewExtWindows::webview(&*t.view));
                 }
+            }
+            // Sites the user switched blocking off for.
+            "pause" => block::pause(
+                a["sites"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|s| s.as_str().map(String::from))
+                    .collect(),
+            ),
+            "lists" => {
+                let proxy = self.proxy.clone();
+                std::thread::spawn(move || {
+                    if lists::update() == Ok(true) {
+                        let _ = proxy.send_event(Cmd::Lists);
+                    }
+                });
             }
             "insecure" => secure::allow(a["host"].as_str().unwrap_or("")),
             "record" => {
@@ -543,6 +576,10 @@ impl Browser {
                 self.smartscreen = a["smartscreen"] != false;
                 self.passwords = a["passwords"] != false;
                 secure::set(a["encrypt"] != false);
+                // Pages get their filters when they are made.
+                if block::set_full(a["full"] != false) {
+                    self.tabs.clear();
+                }
                 for t in self.tabs.values() {
                     native::protect(&t.view, self.smartscreen, self.passwords && !self.private)
                         .map_err(|e| e.to_string())?;
@@ -658,6 +695,7 @@ impl Browser {
                     if t.geometry.is_some() && !visible.iter().any(|r| r["id"] == *i) {
                         t.geometry = None;
                         let _ = t.view.set_visible(false);
+                        native::low_memory(&t.view, true);
                     }
                 }
                 for r in visible {
@@ -687,6 +725,7 @@ impl Browser {
                             .map_err(|e| e.to_string())?;
                         if t.geometry.is_none() {
                             t.view.set_visible(true).map_err(|e| e.to_string())?;
+                            native::low_memory(&t.view, false);
                         }
                         t.geometry = Some(rect);
                     }
@@ -857,13 +896,14 @@ impl Browser {
         Ok(())
     }
 }
-// wry's defaults switch SmartScreen off and let sites play sound at once.
-const PAGE_ARGS: &str =
-    "--disable-features=msWebOOUI,msPdfOOUI --autoplay-policy=document-user-activation-required";
-fn page_folder(root: &std::path::Path, ubo: bool, container: &str) -> PathBuf {
+// wry's defaults switch SmartScreen off and let sites play sound at once. Back and Forward reuse
+// the last two pages as they were. WebView2 would drop those, and its caches, whenever another window
+// becomes active, because it then acts as if memory ran out.
+const PAGE_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msWebView2SimulateMemoryPressureWhenInactive --enable-features=BackForwardCache,BackForwardCacheSize:cache_size/2/foreground_cache_size/2 --autoplay-policy=document-user-activation-required";
+fn page_folder(root: &std::path::Path, site: bool, container: &str) -> PathBuf {
     root.join(format!(
         "{}-{container}",
-        if ubo { "site" } else { "native" }
+        if site { "site" } else { "native" }
     ))
 }
 fn main() {
@@ -1015,14 +1055,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let saved = fs::read(root.join("session.json"))
         .ok()
         .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
-    // uBlock is on in new profiles. Older ones keep their mode, because each mode has its own
-    // sign-ins. In a private window it would hold up the first page for ten seconds.
+    // The built-in lists replaced the extension as the default. A profile from before that has no
+    // "full" setting and moves over once. It keeps the folder that holds its sign-ins.
+    let had = |k: &str| saved.as_ref().is_some_and(|s| s[k] == true);
     let ubo = flag("--ubo")
         || test_port.is_some()
         || !agent
             && !private
             && !flag("--no-ubo")
-            && saved.as_ref().is_none_or(|s| s["extension"] == true);
+            && had("extension")
+            && saved.as_ref().is_some_and(|s| !s["full"].is_null());
+    let site = ubo || !agent && !private && (had("extension") || had("site"));
     let warm = if agent || private || test_port.is_some() {
         None
     } else {
@@ -1034,8 +1077,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .and_then(|t| t["container"].as_str())
             .filter(|s| safe_name(s))
             .unwrap_or("default");
-        let dir = page_folder(&root, ubo, container);
-        native::warm(window.hwnd(), &dir, PAGE_ARGS, ubo)
+        let dir = page_folder(&root, site, container);
+        native::warm(window.hwnd(), &dir, PAGE_ARGS, site)
             .ok()
             .map(|w| (dir, w))
     };
@@ -1083,7 +1126,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 let _ = p.send_event(Cmd::Bar(r.into_body()));
             })
             .build_as_child(&window)?;
-        native::low_memory(&b);
         native::keys(&b, proxy.clone())?;
         Some(b)
     };
@@ -1103,6 +1145,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         download,
         popup: !agent || flag("--popups"),
         ubo,
+        site,
         dark: None,
         smartscreen: true,
         passwords: true,
@@ -1303,6 +1346,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 .url()
                                 .is_ok_and(|s| s == format!("chrome-extension://{ext}/blank.html"));
                         t.extension = Some(ext.clone());
+                        // Without uBlock Origin the built-in lists take over.
+                        if app.ubo && ext.is_empty() {
+                            let _ = block::install(&t.view, app.policy.clone(), true);
+                        }
                         let url = std::mem::take(&mut t.queued);
                         if !url.is_empty() {
                             let _ = t.navigate(&url);
@@ -1349,7 +1396,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             }
                             return;
                         }
-                        block::cosmetics(&t.view, &url);
+                        if t.extension.as_deref().is_none_or(str::is_empty) {
+                            block::cosmetics(&t.view, &url);
+                        }
                         t.url = url.clone();
                         if let Some(tx) = t.pending.take() {
                             let _ = tx.send(Ok(url.chars().take(240).collect()));
@@ -1448,6 +1497,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         app.emit(json!(["error", e]));
                     }
                 }
+                Cmd::Lists => block::reload(),
                 Cmd::Launch => {
                     for entry in fs::read_dir(&app.root).into_iter().flatten().flatten() {
                         let name = entry.file_name();

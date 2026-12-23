@@ -26,6 +26,7 @@ SearchIt uses Rust and the installed Microsoft Edge WebView2 Runtime. WebView2 u
 - Find in page (**Ctrl+F**)
 - Keyboard shortcuts you can change
 - Early loading of same-site links you point at
+- Back and Forward show recent pages at once, as you left them
 - Opens PDFs, pictures and web pages from this PC
 
 **Pages and video**
@@ -48,8 +49,9 @@ SearchIt uses Rust and the installed Microsoft Edge WebView2 Runtime. WebView2 u
 
 **Privacy and protection**
 
-- Built-in ad and tracker blocking with EasyList and EasyPrivacy
-- Full uBlock Origin 1.77.4, on in new profiles
+- Built-in ad and tracker blocking with the filter lists and scriptlets of uBlock Origin, refreshed once a day
+- Ad blocking can be reduced to a basic level, or switched off for one site
+- The original uBlock Origin 1.77.4 extension as an option
 - Hides common cookie banners
 - Tries encrypted connections first and warns before opening a site without one
 - Clear history, cached files and cookies by time
@@ -86,9 +88,9 @@ The sections below explain how these work and where their limits are.
 
 Run **SearchIt-Setup.exe**. It installs for your Windows account without administrator rights and adds SearchIt to the Start menu. Remove it from **Windows Settings → Apps**. The uninstaller asks whether to delete your bookmarks, history, passwords and sign-ins, and keeps them unless you choose Yes.
 
-Or extract the entire portable ZIP into a writable folder and run **searchit.exe**. Keep the adjacent **uBlock0.chromium** directory. Without it and the compiled filter cache, protection falls back to the small embedded host list.
+Or extract the entire portable ZIP into a writable folder and run **searchit.exe**. Keep the files next to it: the **filters** and **ubo** files hold the ad blocking rules, and **uBlock0.chromium** is the optional extension. Without them, protection falls back to the small embedded host list.
 
-To build from source, install Rust stable for MSVC and Visual Studio C++ Build Tools, then run these PowerShell commands in the repository.
+To build from source, install Rust stable for MSVC and Visual Studio C++ Build Tools and Node, then run these PowerShell commands in the repository.
 
 ```powershell
 .\scripts\get-ubo.ps1
@@ -96,11 +98,11 @@ cargo build --release --locked
 .\target\release\searchit.exe
 ```
 
-The setup script downloads the official [uBlock Origin 1.77.4 Chromium archive](https://github.com/gorhill/uBlock/releases/tag/1.77.4), checks its SHA-256 digest and unpacks it next to the debug and release builds. The extension includes its own LICENSE.txt and filter list notices. See the [extension source](https://github.com/gorhill/uBlock/tree/1.77.4). The browser can build offline after Cargo dependencies are cached. Node is only used for tests.
+The setup script downloads the official [uBlock Origin 1.77.4 Chromium archive](https://github.com/gorhill/uBlock/releases/tag/1.77.4), checks its SHA-256 digest unpacks it next to the debug and release builds, and packs its scriptlets for the built-in blocker. The extension includes its own LICENSE.txt and filter list notices. The packed scriptlets are its code, under the same GPLv3 license. See the [extension source](https://github.com/gorhill/uBlock/tree/1.77.4). The browser can build offline after Cargo dependencies are cached. Node is used for this setup and for tests.
 
 ## Faster reading
 
-For text-heavy work, launch **SearchIt Fast.cmd** from the extracted ZIP or start **searchit.exe --mcp --fast** for an agent. This skips images, media and web fonts and reduces CSS animation. Use standard mode for video, screenshots, image-based navigation and pages that depend on these assets. Both modes keep local filtering and respect the existing uBlock Origin setting.
+For text-heavy work, launch **SearchIt Fast.cmd** from the extracted ZIP or start **searchit.exe --mcp --fast** for an agent. This skips images, media and web fonts and reduces CSS animation. Use standard mode for video, screenshots, image-based navigation and pages that depend on these assets. Both modes keep ad blocking.
 
 To read earlier without skipping resources, use **{"action":"open","url":"https://example.org/","waitUntil":"dom"}** in standard MCP mode. The agent can inspect the document while images finish. JavaScript-driven sites can still change after this point. Use **wait** for specific text. Use **waitUntil** set to **load** to wait for the full navigation callback even in fast mode.
 
@@ -108,7 +110,7 @@ To read earlier without skipping resources, use **{"action":"open","url":"https:
 
 The regular launcher follows the system color preference. **SearchIt Light Pages.cmd** starts the browser with **--light-pages**, asking websites to use their light appearance for this run. This may avoid a second navigation when a website changes its theme on first visit. It keeps images, video, fonts and scripts enabled. It does not change Windows settings or switch uBlock Origin on or off.
 
-When uBlock Origin is enabled, SearchIt lets the extension initialize in its own blank page before opening the first website. A timeout protects against a missing readiness signal. It also asks uBlock to save its compiled filters 5 seconds after they last changed instead of 53, so later launches load them ready-made. Until a session has lasted long enough to update the lists and save them, about 30 seconds the first time, each launch compiles them again. While the window is being drawn, SearchIt already starts the browser process of the last active tab. Later launches and other tabs in the same container reuse the installed extension. SearchIt reinstalls it when its folder or manifest changes. New containers have independent registration. If the extension is enabled and SearchIt opens on a blank tab, initialization starts at launch, and that blank tab stays loaded, which uses more memory.
+If you turn on the uBlock Origin extension, SearchIt lets the extension initialize in its own blank page before opening the first website. A timeout protects against a missing readiness signal. It also asks uBlock to save its compiled filters 5 seconds after they last changed instead of 53, so later launches load them ready-made. Until a session has lasted long enough to update the lists and save them, about 30 seconds the first time, each launch compiles them again. While the window is being drawn, SearchIt already starts the browser process of the last active tab. Later launches and other tabs in the same container reuse the installed extension. SearchIt reinstalls it when its folder or manifest changes. New containers have independent registration. If the extension is enabled and SearchIt opens on a blank tab, initialization starts at launch, and that blank tab stays loaded, which uses more memory.
 
 ## Desktop controls
 
@@ -163,11 +165,17 @@ Drafts and pre-releases are not offered. The repository must be public and match
 
 ## Protection and networking
 
-Local filtering uses adblock-rust with EasyList and EasyPrivacy from the downloaded archive, supplemented by an embedded host denylist, site-specific CSS rules, common banner selectors and reduced hardware attribute precision. Banner hiding does not choose cookie consent. Fingerprint protection is limited to reported memory and CPU count.
+Local filtering uses adblock-rust with the filter lists from the downloaded archive, supplemented by an embedded host denylist, site-specific CSS rules, common banner selectors and reduced hardware attribute precision. Banner hiding does not choose cookie consent. Fingerprint protection is limited to reported memory and CPU count.
 
-The **full uBlock Origin extension** is on in new profiles. Turn it on or off under **Settings → uBlock Origin**. Profiles from before this default keep their setting. Private windows and agent sessions use the local filters only, because the extension would delay their first page. **--ubo** and **--no-ubo** choose at launch, and a desktop profile remembers it. On a loaded tab, open its dashboard from the same section for filters, rules and settings. Switching modes reloads tabs with separate cookies. The extension can fetch updates independently. SearchIt does not send telemetry or remote address suggestions. Its only request of its own is the update check described above. WebView2 and loaded sites can make their own connections.
+**Full ad blocking** is on by default. It uses the lists uBlock Origin enables itself: its own five, EasyList, EasyPrivacy, URLhaus and Peter Lowe's. Besides blocking requests it hides ad spaces, runs uBlock Origin's scriptlets before a page starts, replaces blocked scripts with harmless stand-ins, removes tracking parameters from addresses, and blocks ad popups and dangerous pages. Private windows and agent sessions have it too. **Settings → Full ad blocking → Off** leaves basic blocking with EasyList and EasyPrivacy. To switch blocking off for one site, click the icon at the left of the address bar.
 
-The extension is the original Manifest V2 package. With WebView2 159 its network blocking, element hiding and scriptlets all work, and tests/features.mjs checks them. SearchIt keeps its own network filtering active as well, including on sites trusted in the extension. There is no native toolbar popup. Microsoft could end Manifest V2 support in a WebView2 update, which would leave only the built-in filters.
+The desktop window downloads fresh lists once a day from GitHub Pages and the list authors. They see your IP address. This follows the **Check for updates automatically** setting.
+
+The built-in blocker does not support every rule: it skips rules that edit a page's source (`##^`, `replace`), `urlskip`, `uritransform`, `header`, `ipaddress`, `csp` and `permissions`. It does not look behind disguised tracker addresses (CNAME) or filter WebSocket connections. It has no page for your own filters or other lists. For those, use the extension.
+
+The **uBlock Origin extension** is off by default. Turn it on under **Settings → uBlock Origin extension**. It then replaces the full built-in lists, and its dashboard opens from the same section. Pages load slower with it. A profile that used it moves to the built-in blocker once and keeps its sign-ins; rules you added in the extension stay there and only work while it is on. In a profile that never used it, turning it on signs you out of sites. Private windows and agent sessions do not use it unless started with **--ubo**. **--ubo** and **--no-ubo** choose at launch, and a desktop profile remembers it. The extension can fetch updates independently. SearchIt does not send telemetry or remote address suggestions. Its only requests of its own are the list downloads and the update check described above. WebView2 and loaded sites can make their own connections.
+
+The extension is the original Manifest V2 package. With WebView2 159 its network blocking, element hiding and scriptlets all work, and tests/features.mjs checks them. SearchIt keeps its small embedded host list active as well, including on sites trusted in the extension. There is no native toolbar popup. Microsoft could end Manifest V2 support in a WebView2 update, which would leave only the built-in filters.
 
 **Encrypted connections come first.** SearchIt opens the https version of a site even if a link says http. If there is none, it asks before it opens the site and remembers your answer until you close SearchIt. Addresses on your own network and this PC are left alone, and so are forms that send data. An agent's tab opens exactly what the agent asked for. Turn this off under **Settings → Prefer encrypted connections**.
 
@@ -189,7 +197,7 @@ Restart the client session. Each stdio server starts without a renderer and crea
 
 | Launch argument | Effect |
 |---|---|
-| --ubo | Consent to load the full extension and its networking. Local lists work without this flag. |
+| --ubo | Consent to load the uBlock Origin extension and its networking. Built-in ad blocking works without this flag. |
 | --allow example.org,cdn.example.org | Restrict HTTP(S) browsing and intercepted requests to exact hosts. Include subdomains individually. |
 | --read-only | Deny agent click, fill, submit, press, upload and takeover. Reject intercepted non-read HTTP methods. |
 | --fast | Text-first browsing. Skip images, media, fonts and CSS motion. MCP open and new return at DOMContentLoaded by default. Keep this off for visual work. |
@@ -274,6 +282,7 @@ node tests/smoke.mjs
 node tests/agent.mjs
 node tests/tasks.mjs
 node tests/blocking.mjs
+node tests/adblock.mjs
 node tests/desktop.mjs
 node tests/speed.mjs
 node tests/preload.mjs
@@ -288,7 +297,7 @@ node tests/split.mjs
 .\scripts\benchmark.ps1 -WithView
 ```
 
-The daily test needs Git for Windows, whose openssl makes a throwaway certificate. Tests use loopback fixtures, synthetic import data and isolated test profiles. The tasks test does ten everyday agent jobs, such as signing in or paying inside a frame, and reports calls and approximate tokens. The desktop test uses a debug-only test harness. It times 100 tab selections, 60 address-bar edits with 12,000 synthetic records and time from Enter to a local fixture title after a one-second pause. Tab selection and edit timings measure JavaScript handler work, excluding actual display painting. The benchmark measures MCP ping and optionally first tab creation, then samples the process tree. Summed working sets may count shared pages more than once. Profile initialization, activity, filter compilation and WebView2 version affect results.
+The adblock test needs a debug build, which takes its filter lists from the test. The daily test needs Git for Windows, whose openssl makes a throwaway certificate. Tests use loopback fixtures, synthetic import data and isolated test profiles. The tasks test does ten everyday agent jobs, such as signing in or paying inside a frame, and reports calls and approximate tokens. The desktop test uses a debug-only test harness. It times 100 tab selections, 60 address-bar edits with 12,000 synthetic records and time from Enter to a local fixture title after a one-second pause. Tab selection and edit timings measure JavaScript handler work, excluding actual display painting. The benchmark measures MCP ping and optionally first tab creation, then samples the process tree. Summed working sets may count shared pages more than once. Profile initialization, activity, filter compilation and WebView2 version affect results.
 
 ## Memory and page-load benchmarks
 

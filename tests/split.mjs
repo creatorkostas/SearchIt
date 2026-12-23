@@ -1,4 +1,4 @@
-// Split view with up to four pages, and pins that show in every workspace.
+// Split view with up to four pages, pins that show in every workspace, and going back without a reload.
 import {createServer} from 'node:http';import {once} from 'node:events';import {setTimeout as delay} from 'node:timers/promises'
 import {start} from './ui.mjs'
 const exe=process.argv[2]||'target/debug/searchit.exe'
@@ -14,6 +14,7 @@ const names=`shown().map(t=>t.title).join()`,tab=t=>`state.tabs.find(t=>t.title=
 // The sizes the pages really have, not the ones the interface asked for.
 const sizes=async paths=>{await delay(300);const out=[];for(const p of paths){const c=await a.connect('native-default',t=>t.url===u+p);out.push(await c.js('[innerWidth,innerHeight].map(n=>Math.round(n/10)).join("x")'))}return out}
 try{
+ await load('/one','open');await (await a.connect('native-default',t=>t.url===u+'/one')).js('window.kept=true');await load('/two','open');await j(`nav('back')`);await until('back',`active().title==='/one'&&!active().loading`);ok('back keeps the page',await (await a.connect('native-default',t=>t.url===u+'/one')).js('window.kept===true'))
  await load('/a','open');for(const p of ['/b','/c','/d','/e'])await load(p)
  await j(`select(${tab('/a')}.id);$('split').onclick()`);await same('two pages',names,'/a,/e')
  await j(`$('split').onclick()`);ok('menu offers the others',await j(`['/b','/c','/d','Another page','Close split view'].every(s=>panel.textContent.includes(s))`));await j('hide()')

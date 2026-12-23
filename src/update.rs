@@ -36,7 +36,7 @@ fn tool(dir: &Path, name: &str, args: &[&str]) -> Result<Vec<u8>, String> {
         Err(String::from_utf8_lossy(&out.stderr).trim().to_owned())
     }
 }
-fn curl(dir: &Path, url: &str, args: &[&str]) -> Result<Vec<u8>, String> {
+pub fn curl(dir: &Path, url: &str, args: &[&str]) -> Result<Vec<u8>, String> {
     let proto = if cfg!(debug_assertions) {
         "=http,https"
     } else {

@@ -202,7 +202,7 @@ const fixed=['Tab','Shift+Tab','1','2','3','4','5','6','7','8','9','F11','+','Sh
 const tints={Lagoon:[195,.045],Moss:[150,.045],Ember:[48,.05],Rose:[5,.045],Iris:[290,.045],Graphite:[230,.008]}
 const engines={ddg:['DuckDuckGo','https://duckduckgo.com/?q='],g:['Google','https://www.google.com/search?q='],b:['Bing','https://www.bing.com/search?q='],br:['Brave Search','https://search.brave.com/search?q=']}
 const bangs={w:'https://en.wikipedia.org/wiki/Special:Search?search=',gh:'https://github.com/search?q=',yt:'https://www.youtube.com/results?search_query=',mdn:'https://developer.mozilla.org/en-US/search?q=',so:'https://stackoverflow.com/search?q=',r:'https://www.reddit.com/search/?q=',...Object.fromEntries(Object.entries(engines).map(([k,v])=>[k,v[1]]))}
-let state={tabs:[],active:0,space:'Home',spaces:['Home'],tints:{},icons:{},bookmarks:[],history:[],keys:{...defaults},layout:'vertical',minutes:15,theme:'auto',engine:'ddg',downloads:[],zoom:{},smartscreen:true,passwords:true,archive:[],archiveDays:7,folded:{},hidden:{},agents:false,agentSites:[],mini:true,encrypt:true,log:[],readerSize:19}
+let state={tabs:[],active:0,space:'Home',spaces:['Home'],tints:{},icons:{},bookmarks:[],history:[],keys:{...defaults},layout:'vertical',minutes:15,theme:'auto',engine:'ddg',downloads:[],zoom:{},smartscreen:true,passwords:true,archive:[],archiveDays:7,folded:{},hidden:{},agents:false,agentSites:[],mini:true,encrypt:true,full:true,paused:[],site:false,log:[],readerSize:19}
 let next=0,panes=[],peek=null,privateMode=false,closed=[],living=new Set(),timer,toastTimer,reveal=false,full=false,profiles=[],about={},update={},sites=[],showSites=null,tasks=[],recording=null
 const active=()=>state.tabs.find(t=>t.id===state.active)
 const local=()=>state.tabs.filter(t=>t.space===state.space||t.all)
@@ -370,7 +370,7 @@ function toolbar(){
  $('loads').title=busy?`Downloads (${busy} running)`:'Downloads (Ctrl+'+state.keys.Downloads+')'
  const marked=state.bookmarks.some(b=>b[1]===url)
  $('star').classList.toggle('on',marked);$('star').title=marked?'Remove bookmark (Ctrl+D)':'Bookmark this page (Ctrl+D)'
- $('shield').title=t?.ubo?'Protection: uBlock Origin and local filters':'Protection: local filters'
+ $('shield').title='Ad blocking: '+(t?.url&&state.paused.includes(host(t.url))?'off for this site':state.extension?'uBlock Origin extension':state.full?'full':'basic')
  pill.classList.toggle('on',!!url)
  if(document.activeElement!==address)address.value=pretty(url)
 }
@@ -958,7 +958,13 @@ function fillTasks(){
   ...(tasks.length?[]:[node('p','No tasks yet. Record a job yourself, or tell an agent to save one it has done. It then runs here with one click.','empty')]),
   btn('Record a task',()=>{hide();record()},'soft','record'))
 }
-function protect(on){state.extension=on;send('consent',{enabled:on});restartPages()}
+function protect(on){state.extension=on;state.site||=on;save();send('consent',{enabled:on});restartPages()}
+function blockFully(on){state.full=on;sendPrefs();save();restartPages();refreshLists()}
+function pauseSite(t,off){
+ const h=host(t.url);state.paused=state.paused.filter(s=>s!==h);if(off)state.paused.push(h)
+ sendPaused();save();render();nav('reload')
+}
+const refreshLists=()=>{if(!privateMode&&state.updates!==false&&state.full&&!state.extension)send('lists')}
 // The native side closed every page. Drawing the layout opens them again.
 function restartPages(){
  previousLayout=null;living.clear()
@@ -985,7 +991,7 @@ function siteInfo(){
  const origin=originOf(t.url),h=node('h2',isFile(t.url)?'Local file':host(t.url)),out=node('div','')
  h.style.cssText='padding:10px 10px 2px;font-size:15px';out.style.padding='8px 10px 6px'
  const note=node('p',connection(t.url)+'.','dim');note.style.padding='0 10px'
- const fill=()=>{if(!isFile(t.url))out.replaceChildren(...[2,1,3,4,9,6,7].map(k=>setting(kinds[k],'',permission(k,origin))),...(state.hidden[host(t.url)]?[setting('Removed elements','',btn(`Show ${state.hidden[host(t.url)].length} again`,()=>{delete state.hidden[host(t.url)];sendHidden();save();fill()},'soft'))]:[]));layout()}
+ const fill=()=>{if(!isFile(t.url))out.replaceChildren(...(state.extension?[]:[setting('Ad blocking','Switch it off if this site does not work.',choice([[false,'Off'],[true,'On']],!state.paused.includes(host(t.url)),on=>pauseSite(t,!on)))]),...[2,1,3,4,9,6,7].map(k=>setting(kinds[k],'',permission(k,origin))),...(state.hidden[host(t.url)]?[setting('Removed elements','',btn(`Show ${state.hidden[host(t.url)].length} again`,()=>{delete state.hidden[host(t.url)];sendHidden();save();fill()},'soft'))]:[]));layout()}
  show('ask',below(pill),h,note,out);showSites=fill;fill();send('sites',{id:engage().id})
 }
 function allSites(){
@@ -1081,11 +1087,12 @@ function settings(){
  setting('Archive unused tabs','Moves sleeping tabs you have not opened for a while to Library → Archive. Pinned tabs stay.',pick([[0,'Never'],[7,'After 1 week'],[14,'After 2 weeks'],[30,'After 1 month']],state.archiveDays,v=>state.archiveDays=+v,'Archive after')),
  setting('Mini player','Keeps a playing video in a small window when you switch tabs.',choice(onOff,state.mini!==false,v=>{state.mini=v;save()})),
  node('h3','Default browser and updates'),...aboutRows(),
- setting('Check for updates automatically','Asks GitHub shortly after launch and once a day. Nothing installs until you choose Update.',choice([[false,'Off'],[true,'On']],state.updates!==false,v=>{state.updates=v;save()})),
+ setting('Check for updates automatically','Asks GitHub shortly after launch and once a day. Nothing installs until you choose Update. Filter lists refresh daily from their publishers.',choice([[false,'Off'],[true,'On']],state.updates!==false,v=>{state.updates=v;save()})),
  node('h3','Privacy and security'),
  setting('Warn about dangerous sites and downloads','Microsoft SmartScreen checks addresses and files for phishing and malware. It sends some of them to Microsoft.',choice(onOff,state.smartscreen!==false,prefs('smartscreen'))),
  setting('Site permissions','Camera, microphone, location, notifications and sound, per site.',btn('Review',allSites,'soft')),
- setting('uBlock Origin','Adds the full extension to the built-in EasyList and EasyPrivacy filters. It downloads its own filter updates. Switching reloads your tabs and uses separate sign-ins.',choice([[false,'Off'],[true,'On']],!!state.extension,protect)),
+ ...(state.extension?[]:[setting('Full ad blocking','Uses the same filter lists as uBlock Origin, also inside pages and videos, and refreshes them once a day. Off leaves basic blocking of ads and trackers. Switching reloads your tabs.',choice(onOff,state.full,blockFully))]),
+ setting('uBlock Origin extension','Blocks with the original extension instead, for its own dashboard and custom rules. Pages load slower. Switching reloads your tabs'+(state.site?'.':' and signs you out of sites.'),choice([[false,'Off'],[true,'On']],!!state.extension,protect)),
  ...(state.extension?[setting('uBlock Origin dashboard','Filter lists, rules and trusted sites.',btn('Open',()=>{if(!active().ubo){toast('Open a page first');return}hide();nav('ubo')},'soft'))]:[]),
  setting('Prefer encrypted connections','Tries the encrypted version of every site first, and asks before it opens a site that has none. Devices on your own network are left alone.',choice(onOff,state.encrypt!==false,prefs('encrypt'))),
  setting('Clear browsing data','History, cached files, cookies. From the last hour up to everything.',btn('Choose…',clearSheet,'soft')),
@@ -1113,7 +1120,8 @@ function menu(){
  ['split',shown().length>1?'Close split view':'Split view',split,k.Split],shown().length>1&&base().length<4&&['plus','Add a page to the split',splitMenu],['peek','Preview a page',actions.Glance,k.Glance],['pip','Picture in picture',()=>{if(living.has(state.active))nav('pip')}],url&&['zap','Remove an element',zap],['side',state.layout==='compact'?'Show sidebar':'Hide sidebar',actions.Compact,k.Compact],'-',
  ['star','Bookmarks',()=>library('bookmarks')],['clock','History',actions.History,k.History],['save','Downloads',actions.Downloads,k.Downloads],['robot','Tasks',showTasks],'-',url&&['code','Developer tools',()=>nav('tools')],['gear','Settings',settings])
 }
-const sendPrefs=()=>send('prefs',{smartscreen:state.smartscreen,passwords:state.passwords,encrypt:state.encrypt})
+const sendPrefs=()=>send('prefs',{smartscreen:state.smartscreen,passwords:state.passwords,encrypt:state.encrypt,full:state.full})
+const sendPaused=()=>send('pause',{sites:state.paused})
 const sendKeys=()=>send('keys',{keys:[...Object.values(state.keys),...fixed]})
 for(const [id,art] of Object.entries({toggle:'side',back:'back',forward:'forward',split:'split',menu:'menu',loads:'save',min:'min',max:'max',close:'stop',library:'books',settings:'gear',shield:'shield',star:'star',dismiss:'stop'})){paint($(id),art);if($(id).title)$(id).setAttribute('aria-label',$(id).title)}
 $('new').append(icon('plus'),node('span','New tab','grow'))
@@ -1236,13 +1244,15 @@ function visited(t){
  if(privateMode||!/^https?:/i.test(t.url))return
  state.history=[[t.title||pretty(t.url),t.url,Date.now()],...state.history.filter(b=>b[1]!==t.url)].slice(0,2000)
 }
-window.receive=([type,i,value,flag,extra])=>{
+window.receive=([type,i,value,flag,extra,site])=>{
  if(type==='init'){
  if(i)state={...state,...i,keys:{...defaults,...i.keys}}
- state.extension=flag
+ // Profiles from before the built-in lists had only the extension.
+ const moved=i?.extension&&i.full===undefined&&!flag
+ state.extension=flag;state.site=site
  for(const d of state.downloads){d.live=false;if(d.state==='active'||d.state==='paused')d.state='failed'}
   sendHidden();if(!value)sendAgents();setTimeout(archiveUnused,3000);setInterval(archiveUnused,36e5)
- sendPrefs();send("consent",{enabled:!!state.extension})
+ sendPrefs();sendPaused();send("consent",{enabled:!!state.extension})
  for(const t of state.tabs)t.ubo=false
  privateMode=value
  next=Math.max(0,...state.tabs.map(t=>t.id))
@@ -1250,6 +1260,7 @@ window.receive=([type,i,value,flag,extra])=>{
  if(!active())fresh();else select(state.active)
  if(extra)active().url?fresh(extra):open(extra)
  prepareBlank(true)
+ if(moved)toast('Ad blocking is now built in and loads pages faster. uBlock Origin is still in Settings.','Settings',settings)
  if(!i&&!value&&!extra)welcome()
  return
  }
@@ -1370,6 +1381,7 @@ window.receive=([type,i,value,flag,extra])=>{
 }
 const autoCheck=()=>{if(!privateMode&&state.updates!==false&&!update.busy&&!update.version)checkUpdates()}
 setTimeout(autoCheck,10000);setInterval(autoCheck,864e5)
+setTimeout(refreshLists,15000);setInterval(refreshLists,36e5)
 // The choice happens in Windows Settings, so look again on return.
 onfocus=()=>{if(aboutOpen())send('about')}
 const unused=t=>!shown().includes(t)&&t.id!==recording?.id&&!t.agent&&!t.audio&&living.has(t.id)&&Date.now()-t.used>state.minutes*60000

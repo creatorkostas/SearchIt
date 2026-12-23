@@ -9,4 +9,6 @@ foreach ($mode in 'debug','release') {
     $out = Join-Path $root $mode
     New-Item -ItemType Directory $out -Force | Out-Null
     Copy-Item (Join-Path $root 'ubo\uBlock0.chromium') $out -Recurse -Force
+    node (Join-Path $PSScriptRoot 'ubo-resources.mjs') (Join-Path $out 'uBlock0.chromium') (Join-Path $out 'ubo-resources.json')
+    if ($LASTEXITCODE) { throw 'The scriptlets were not packed. Node is required.' }
 }
