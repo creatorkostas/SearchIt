@@ -23,7 +23,7 @@ localhost##+js(set-constant, adsOn, false)
 const hits=[];let served=0
 const server=createServer((q,r)=>{
  const path=q.url.split('?')[0]
- if(path.startsWith('/lists/')){served++;return r.end(path.endsWith('/filters.min.txt')?rules:path.endsWith('serverlist')?'127.0.0.1 nothing.test\n'.repeat(50):'! filler\n'.repeat(50))}
+ if(path.startsWith('/lists/')){served++;return r.end(path.endsWith('/filters.min.txt')?rules:path.includes('urlhaus')?`||127.0.0.1:${port}/malware/x^$document\n`+'! filler\n'.repeat(50):path.endsWith('serverlist')?'127.0.0.1 nothing.test\n'.repeat(50):'! filler\n'.repeat(50))}
  hits.push(q.url)
  if(path.endsWith('.js')){r.setHeader('content-type','text/javascript');return r.end(`window.loaded=(window.loaded||'')+'${path}'`)}
  if(path.endsWith('.png'))return r.end()
@@ -44,7 +44,7 @@ const page=(at='')=>a.connect('native-default',t=>t.url.includes(at))
 const shown=s=>`(()=>{const e=document.querySelector('${s}');return !!e&&getComputedStyle(e).display!=='none'})()`
 try{
  ok('full by default',await j('state.full===true&&!state.extension'))
- await j('refreshLists()');await until('lists installed',()=>existsSync(join(lists,'filters-full.bin'))&&existsSync(join(lists,'filters-popups.bin')));await delay(500);ok('every list asked for',served===9,served)
+ await j('refreshLists()');await until('lists installed',()=>existsSync(join(lists,'filters-full.bin'))&&existsSync(join(lists,'filters-popups.bin'))&&existsSync(join(lists,'filters-threats.bin')));await delay(500);ok('every list asked for',served===9,served)
  for(const path of ['/page','/strict']){
   await visit(path);const p=await page(path)
   ok(path+' scriptlet runs before the page',await p.js('window.saw===false&&window.adsOn===false'),await p.js('[saw,adsOn].join()'))
@@ -52,6 +52,7 @@ try{
   for(const s of ['.byhost','.generic-ad','.card:not(#real)'])ok(`${path} hides ${s}`,await p.js(shown(s))===false)
   ok(path+' keeps the rest',await p.js(shown('#real')));ok(path+' style',await p.js(`getComputedStyle(document.querySelector('.paint')).color==='rgb(1, 2, 3)'`));ok(path+' remove',await p.js(`!document.querySelector('.gone')`))
   await p.js(`document.adoptedStyleSheets=[];document.body.insertAdjacentHTML('beforeend','<p class="generic-ad" id=late>late</p>');0`);await delay(400);ok(path+' hides what comes later',await p.js(shown('#late'))===false)
+  await p.js(`document.querySelector('#real').className='x generic-ad';0`);await delay(400);ok(path+' hides what changes',await p.js(shown('#real'))===false)
  }
  await visit('/page');await delay(400);const inner=await page('/page')
  const {frameTree}=await inner.cdp('Page.getFrameTree');ok('frame present',frameTree.childFrames?.length===1||hits.includes('/frame'))
@@ -63,6 +64,7 @@ try{
  await visit('/clean?utm=1&a=2');ok('tracking parameter removed',hits.some(h=>h==='/clean?a=2')&&!hits.some(h=>h.includes('utm')),hits.join())
  const tabs=await j('state.tabs.length');await (await page('/clean')).cdp('Runtime.evaluate',{expression:`window.open('http://localhost:${port}/pop')`,userGesture:true});await delay(700);ok('popup blocked',await j('state.tabs.length')===tabs&&!hits.includes('/pop'))
  hits.length=0;await j(`open('${u}/evil')`);await until('blocked page',()=>j(`active().title==='Blocked'`));ok('dangerous page not loaded',!hits.includes('/evil'))
+ await visit('/clean');hits.length=0;await j(`open('${u}/malware/x?y')`);await until('dangerous address',()=>j(`active().title==='Blocked'`));ok('dangerous address not loaded',!hits.some(h=>h.startsWith('/malware')))
  // Off for one site, and for everything
  await visit('/page');await j('pauseSite(active(),true)');await until('paused page',()=>hits.includes('/ad-lib.js'));await delay(500)
  let p=await page('/page');ok('nothing hidden while paused',await p.js(shown('.byhost'))&&await p.js(shown('.generic-ad'))&&await p.js('window.saw'));await j('pauseSite(active(),false)');await delay(900)

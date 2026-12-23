@@ -58,21 +58,34 @@
  }
  const run=()=>{attach();for(const job of jobs)try{job()}catch{}}
  // Most lists only name classes and ids. SearchIt knows which of them to hide.
- const seen=new Set()
+ const ids=new Set(),names=new Set(),lists=new Set()
  const survey=nodes=>{
-  const classes=[],ids=[],note=(s,list,mark)=>{if(s&&!seen.has(mark+s)){seen.add(mark+s);list.push(s)}}
-  for(const n of nodes)if(n.nodeType===1||n.nodeType===9)for(const e of [n,...n.querySelectorAll('[id],[class]')]){
-   if(e.nodeType!==1)continue
-   note(e.getAttribute('id'),ids,'#');for(const c of e.classList)note(c,classes,'.')
+  const found=[[],[]]
+  const look=e=>{
+   const id=e.getAttribute('id'),list=e.getAttribute('class')
+   if(id&&!ids.has(id)){ids.add(id);found[1].push(id)}
+   // Many elements share one list of classes, so most are done after this check.
+   if(!list||lists.has(list))return
+   lists.add(list)
+   for(const c of list.split(/\s+/))if(c&&!names.has(c)){names.add(c);found[0].push(c)}
   }
-  if(classes.length||ids.length)host.searchit.hide(location.href,JSON.stringify([classes,ids])).then(s=>JSON.parse(s)?.forEach(s=>add(s+'{display:none!important}'))).catch(()=>{})
+  for(const e of changed)look(e)
+  changed.clear()
+  for(const n of nodes){
+   // A page arrives piece by piece, and looking into the outer piece covers the ones inside.
+   if(nodes.has(n.parentNode))continue
+   look(n)
+   n.querySelectorAll('[id],[class]').forEach(look)
+  }
+  if(found[0].length||found[1].length)host.searchit.hide(location.href,JSON.stringify(found)).then(s=>JSON.parse(s)?.forEach(s=>add(s+'{display:none!important}'))).catch(()=>{})
  }
  let fresh=new Set(),timer
+ const changed=new Set()
  const work=()=>{timer=null;const nodes=fresh;fresh=new Set();if(generic)survey(nodes);run()}
  attach()
  new MutationObserver(list=>{
-  for(const m of list)if(m.type==='attributes')fresh.add(m.target);else for(const n of m.addedNodes)fresh.add(n)
+  for(const m of list)if(m.type==='attributes'){if(generic)changed.add(m.target)}else if(generic)for(const n of m.addedNodes)if(n.nodeType===1)fresh.add(n)
   timer??=setTimeout(work,document.readyState==='loading'?20:100)
  }).observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:['class','id']})
- addEventListener('DOMContentLoaded',()=>{fresh.add(document);clearTimeout(timer);work()},{once:true})
+ addEventListener('DOMContentLoaded',()=>{clearTimeout(timer);work()},{once:true})
 })()

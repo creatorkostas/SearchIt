@@ -54,6 +54,7 @@ const LISTS: [(&str, &str); 9] = [
 const TRUSTED: PermissionMask = PermissionMask::from_bits(1);
 const FULL: &str = "filters-full.bin";
 const POPUPS: &str = "filters-popups.bin";
+const THREATS: &str = "filters-threats.bin";
 const BASIC: &str = "filters-1.77.4.bin";
 
 pub struct Engines {
@@ -61,6 +62,40 @@ pub struct Engines {
     pub main: Engine,
     /// The rules for new windows. They would block ordinary pages in the main engine.
     pub popups: Option<Engine>,
+    /// Sorted hashes of dangerous addresses. As ordinary rules they would take half of the memory.
+    threats: Vec<u64>,
+}
+impl Engines {
+    /// Whether a page is on the list of dangerous addresses, or lies below one that is.
+    pub fn threat(&self, url: &str) -> bool {
+        let url = url.to_ascii_lowercase();
+        let Some((_, rest)) = url.split_once("://") else {
+            return false;
+        };
+        let host = &rest[..rest.find([':', '/', '?', '#']).unwrap_or(rest.len())];
+        // A rule for a site also holds for the sites below it.
+        let starts = std::iter::once(0).chain(host.match_indices('.').map(|(i, _)| i + 1));
+        let ends = |b: u8| !(b.is_ascii_alphanumeric() || b"_-.%".contains(&b) || b >= 128);
+        starts.into_iter().any(|start| {
+            let mut hash = START;
+            let part = &rest.as_bytes()[start..];
+            part.iter().enumerate().any(|(i, &b)| {
+                hash = mix(hash, b);
+                part.get(i + 1).is_none_or(|b| ends(*b))
+                    && self.threats.binary_search(&hash).is_ok()
+            })
+        })
+    }
+}
+/// FNV-1a, one byte at a time, so that every beginning of an address has its hash.
+const START: u64 = 0xcbf29ce484222325;
+fn mix(hash: u64, byte: u8) -> u64 {
+    (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+}
+/// The address of a rule that only blocks opening one page, such as "||a.com/b^$document".
+fn address(line: &str) -> Option<&str> {
+    let address = line.strip_prefix("||")?.strip_suffix("^$document")?;
+    (!address.is_empty() && !address.contains(['*', '|', '^', '$'])).then_some(address)
 }
 pub fn beside_exe() -> Option<PathBuf> {
     Some(std::env::current_exe().ok()?.parent()?.to_path_buf())
@@ -77,8 +112,17 @@ fn read(path: &Path) -> Option<Engine> {
     engine.deserialize(&fs::read(path).ok()?).ok()?;
     Some(engine)
 }
-fn pair(dir: &Path) -> Option<(Engine, Engine)> {
-    Some((read(&dir.join(FULL))?, read(&dir.join(POPUPS))?))
+fn all(dir: &Path) -> Option<Engines> {
+    let threats = fs::read(dir.join(THREATS)).ok()?;
+    let (threats, rest) = threats.as_chunks();
+    if !rest.is_empty() {
+        return None;
+    }
+    Some(Engines {
+        main: read(&dir.join(FULL))?,
+        popups: Some(read(&dir.join(POPUPS))?),
+        threats: threats.iter().map(|b| u64::from_le_bytes(*b)).collect(),
+    })
 }
 pub fn load(full: bool) -> Option<Engines> {
     let root = beside_exe()?;
@@ -91,29 +135,32 @@ pub fn load(full: bool) -> Option<Engines> {
             let _ = fs::write(root.join(BASIC), engine.serialize());
             Some(engine)
         })?;
-        return Some(Engines { main, popups: None });
+        return Some(Engines {
+            main,
+            popups: None,
+            threats: vec![],
+        });
     }
-    let (mut main, popups) = updated()
-        .and_then(|dir| pair(&dir))
-        .or_else(|| pair(&root))
+    let mut engines = updated()
+        .and_then(|dir| all(&dir))
+        .or_else(|| all(&root))
         .or_else(|| {
             let lists = LISTS
                 .iter()
                 .map(|(name, _)| text(name))
                 .collect::<Option<Vec<_>>>()?;
             let _ = save(&root, &compile(lists));
-            pair(&root)
+            all(&root)
         })?;
     if let Ok(bytes) = fs::read(root.join("ubo-resources.json")) {
-        main.use_resources(serde_json::from_slice::<Vec<Resource>>(&bytes).unwrap_or_default());
+        let resources = serde_json::from_slice::<Vec<Resource>>(&bytes);
+        engines.main.use_resources(resources.unwrap_or_default());
     }
-    Some(Engines {
-        main,
-        popups: Some(popups),
-    })
+    Some(engines)
 }
-fn compile(lists: Vec<String>) -> [Vec<u8>; 2] {
+fn compile(lists: Vec<String>) -> [Vec<u8>; 3] {
     let (mut main, mut popups) = (FilterSet::default(), FilterSet::default());
+    let mut threats = vec![];
     for (i, text) in lists.into_iter().enumerate() {
         let mut options = ParseOptions::default();
         if i < 5 {
@@ -124,16 +171,36 @@ fn compile(lists: Vec<String>) -> [Vec<u8>; 2] {
             main.add_filter_list(text, options);
             continue;
         }
+        let mut text = text;
+        if i == 7 {
+            let mut others = String::new();
+            for line in text.lines() {
+                match address(line.trim()) {
+                    Some(a) => threats.push(a.to_ascii_lowercase().bytes().fold(START, mix)),
+                    None => {
+                        others.push_str(line);
+                        others.push('\n');
+                    }
+                }
+            }
+            text = others;
+        }
         let (rules, windows) = translate(&text);
         main.add_filter_list(rules, options);
         popups.add_filter_list(windows, options);
     }
-    [main, popups].map(|set| Engine::new_with_filter_set(set).serialize())
+    threats.sort_unstable();
+    let [main, popups] = [main, popups].map(|set| Engine::new_with_filter_set(set).serialize());
+    [
+        main,
+        popups,
+        threats.iter().flat_map(|h| h.to_le_bytes()).collect(),
+    ]
 }
-fn save(dir: &Path, [main, popups]: &[Vec<u8>; 2]) -> std::io::Result<()> {
+fn save(dir: &Path, [main, popups, threats]: &[Vec<u8>; 3]) -> std::io::Result<()> {
     fs::create_dir_all(dir)?;
     // Another window may read these files right now.
-    for (name, bytes) in [(FULL, main), (POPUPS, popups)] {
+    for (name, bytes) in [(FULL, main), (POPUPS, popups), (THREATS, threats)] {
         let temp = dir.join(format!("{name}.{}", std::process::id()));
         fs::write(&temp, bytes)?;
         fs::rename(temp, dir.join(name))?;
@@ -143,7 +210,7 @@ fn save(dir: &Path, [main, popups]: &[Vec<u8>; 2]) -> std::io::Result<()> {
 /// Downloads newer lists when the last ones are a day old. Returns whether there are any.
 pub fn update() -> Result<bool, String> {
     let dir = updated().ok_or("Missing LOCALAPPDATA")?;
-    let fresh = fs::metadata(dir.join(FULL))
+    let fresh = fs::metadata(dir.join(THREATS))
         .and_then(|m| m.modified())
         .is_ok_and(|t| {
             SystemTime::now()
@@ -340,7 +407,7 @@ fn blocks_what_ublock_blocks() {
     let text = "||ads.test^$script,redirect=noop.js\n||pop.test^$popup\n*$script,3p,denyallow=cdn.test,domain=site.test\n\
         ||track.test^$removeparam=utm\nsite.test##+js(set-constant, adsOn, false)\nsite.test##.promo:has-text(Ad)\n##.banner\n".to_owned()
         + &"||filler.test^\n".repeat(3);
-    let [main, popups] = compile(vec![text]);
+    let [main, popups, _] = compile(vec![text]);
     let engine = |bytes: &[u8]| {
         let mut e = Engine::default();
         e.deserialize(bytes).unwrap();
@@ -385,4 +452,58 @@ fn blocks_what_ublock_blocks() {
         main.hidden_class_id_selectors(["banner"], [""], &page.exceptions),
         [".banner"]
     );
+}
+#[test]
+fn finds_dangerous_addresses() {
+    use adblock::request::Request;
+    let mut lists = vec![String::new(); 7];
+    lists[4] = "@@||bad.test/fixed^$document".into();
+    lists.push(
+        "||bad.test^$document\n||1.2.3.4:81/x/Run.sh^$document\n||files.test/a*b^$document\n"
+            .into(),
+    );
+    let [main, popups, threats] = compile(lists);
+    let engine = |bytes: &[u8]| {
+        let mut e = Engine::default();
+        e.deserialize(bytes).unwrap();
+        e
+    };
+    let engines = Engines {
+        main: engine(&main),
+        popups: Some(engine(&popups)),
+        threats: threats
+            .as_chunks()
+            .0
+            .iter()
+            .map(|b| u64::from_le_bytes(*b))
+            .collect(),
+    };
+    assert_eq!(engines.threats.len(), 2);
+    let blocked = |url: &str| {
+        let request = Request::new(url, url, "document", "get").unwrap();
+        let known = engines.threat(url);
+        engines
+            .main
+            .check_network_request_subset(&request, known, false)
+            .should_block()
+    };
+    for bad in [
+        "https://bad.test/",
+        "https://www.BAD.test:8080/a?b",
+        "http://1.2.3.4:81/x/run.sh",
+        "http://1.2.3.4:81/x/run.sh?q=1",
+        "https://files.test/a1b/",
+    ] {
+        assert!(blocked(bad), "{bad}");
+    }
+    for good in [
+        "https://notbad.test/",
+        "https://bad.test.example/",
+        "http://1.2.3.4:81/x/run.sh2",
+        "http://1.2.3.4/x/run.sh",
+        "https://a.test/bad.test/",
+        "https://bad.test/fixed/",
+    ] {
+        assert!(!blocked(good), "{good}");
+    }
 }

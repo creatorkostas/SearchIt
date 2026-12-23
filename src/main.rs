@@ -192,6 +192,9 @@ impl Browser {
         }
         let dir = self.folder(container);
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        if !self.ubo {
+            block::prepare();
+        }
         let mut context = WebContext::new(Some(dir.clone()));
         let p = self.proxy.clone();
         let pt = p.clone();
@@ -1070,6 +1073,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             && !flag("--no-ubo")
             && had("extension")
             && saved.as_ref().is_some_and(|s| !s["full"].is_null());
+    // An agent's browser may never open a page, so it waits for the first one.
+    if !ubo && !agent {
+        block::set_full(saved.as_ref().is_none_or(|s| s["full"] != false));
+        block::prepare();
+    }
     let site = ubo || !agent && !private && (had("extension") || had("site"));
     let warm = if agent || private || test_port.is_some() {
         None
@@ -1502,7 +1510,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         app.emit(json!(["error", e]));
                     }
                 }
-                Cmd::Lists => block::reload(),
+                Cmd::Lists => {
+                    block::reload();
+                    block::prepare();
+                }
                 Cmd::Launch => {
                     for entry in fs::read_dir(&app.root).into_iter().flatten().flatten() {
                         let name = entry.file_name();

@@ -4,6 +4,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
     rc::Rc,
+    thread::JoinHandle,
 };
 use webview2_com::{Microsoft::Web::WebView2::Win32::*, *};
 use windows::Win32::{
@@ -39,18 +40,33 @@ pub fn blocked_url(s: &str) -> bool {
 thread_local! {
     static FULL: Cell<bool> = const { Cell::new(true) };
     static ENGINES: RefCell<Option<Option<Rc<Engines>>>> = const { RefCell::new(None) };
+    /// Lists being read on another thread.
+    static LOADING: RefCell<Option<JoinHandle<Option<Engines>>>> = const { RefCell::new(None) };
     /// Sites where the user switched blocking off.
     static PAUSED: RefCell<HashSet<String>> = RefCell::default();
 }
 fn engines() -> Option<Rc<Engines>> {
     ENGINES.with_borrow_mut(|e| {
-        e.get_or_insert_with(|| crate::lists::load(FULL.get()).map(Rc::new))
-            .clone()
+        e.get_or_insert_with(|| {
+            let loading = LOADING.take().and_then(|l| l.join().ok());
+            loading
+                .unwrap_or_else(|| crate::lists::load(FULL.get()))
+                .map(Rc::new)
+        })
+        .clone()
     })
+}
+/// Starts reading the lists, so they are there when the first page is.
+pub fn prepare() {
+    if ENGINES.with_borrow(Option::is_none) && LOADING.with_borrow(Option::is_none) {
+        let full = FULL.get();
+        LOADING.set(Some(std::thread::spawn(move || crate::lists::load(full))));
+    }
 }
 /// Forgets the loaded lists, so the next request uses the newest ones.
 pub fn reload() {
     ENGINES.set(None);
+    LOADING.set(None);
 }
 /// Chooses between everything uBlock Origin's lists offer and plain EasyList with EasyPrivacy.
 /// Returns whether that changed.
@@ -267,7 +283,11 @@ pub fn install(view: &WebView, policy: Rc<Policy>, lists: bool) -> windows_core:
                     let Ok(asked) = adblock::request::Request::new(&url, &from, ty, &method) else {
                         return Ok(());
                     };
-                    let found = engines.main.check_network_request(&asked);
+                    let found = engines.main.check_network_request_subset(
+                        &asked,
+                        top && engines.threat(&url),
+                        false,
+                    );
                     if !found.should_block() {
                         return match found.rewritten_url.filter(|_| full) {
                             Some(clean) => request.SetUri(&HSTRING::from(clean)),

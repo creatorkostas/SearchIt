@@ -6,7 +6,7 @@ edition = "2024"
 repository = "https://github.com/creatorkostas/SearchIt"
 
 [dependencies]
-adblock = { version = "0.13.10", features = ["css-validation"] }
+adblock = { version = "0.13.10", default-features = false, features = ["css-validation", "embedded-domain-resolver", "full-regex-handling"] }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 serde_json = "1.0.157"
 tao = "0.38.0"
@@ -27,6 +27,9 @@ lto = true
 strip = true
 panic = "abort"
 codegen-units = 1
+
+[profile.release.package.adblock]
+opt-level = 3
 
 [features]
 desktop-bench = []

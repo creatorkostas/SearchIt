@@ -14,7 +14,7 @@ $files = @(
     (Join-Path $PSScriptRoot 'SearchIt Light Pages.cmd')
 )
 # searchit.exe compiles the filters when it first needs them, so run it once before packaging.
-$blocker = 'filters-full.bin','filters-popups.bin','ubo-resources.json','ubo-scriptlets.js'
+$blocker = 'filters-full.bin','filters-popups.bin','filters-threats.bin','ubo-resources.json','ubo-scriptlets.js'
 foreach ($name in $blocker) {
     $file = Join-Path $release $name
     if (!(Test-Path $file)) { throw "Missing $name. Run scripts\get-ubo.ps1, then node tests/blocking.mjs target/release/searchit.exe." }
