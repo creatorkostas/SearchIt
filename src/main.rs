@@ -83,6 +83,11 @@ struct Tab {
     id: u64,
     view: Rc<WebView>,
     log: native::Log,
+    frames: native::Frames,
+    busy: native::Busy,
+    /// What happened during an agent's action, such as a dialog or a blocked popup.
+    notes: Vec<String>,
+    loading: bool,
     url: String,
     pending: Option<Reply>,
     wait_dom: bool,
@@ -194,6 +199,10 @@ impl Browser {
             init.push_str(";\n");
             init.push_str(include_str!("preload.js"));
         }
+        if !agent {
+            init.push_str(";\n");
+            init.push_str(include_str!("typed.js"));
+        }
         let builder = WebViewBuilder::new_with_web_context(&mut context)
             .with_browser_extensions_enabled(self.ubo)
             .with_incognito(self.private)
@@ -217,7 +226,7 @@ impl Browser {
                 {
                     return NewWindowResponse::Allow;
                 }
-                if popup && web_url(&s) {
+                if (popup || agent) && web_url(&s) {
                     let _ = pp.send_event(Cmd::Popup(id, s));
                 }
                 NewWindowResponse::Deny
@@ -295,9 +304,15 @@ impl Browser {
         }
         block::install(&view, self.policy.clone()).map_err(|e| e.to_string())?;
         let log = native::Log::default();
+        let busy = native::Busy::default();
+        let frames = native::watch_frames(&view).map_err(|e| e.to_string())?;
         if agent {
             native::watch_navigation(&view, id, self.proxy.clone()).map_err(|e| e.to_string())?;
-            native::observe(&view, log.clone()).map_err(|e| e.to_string())?;
+            let proxy = self.proxy.clone();
+            native::observe(&view, log.clone(), busy.clone(), move |v| {
+                let _ = proxy.send_event(Cmd::Dialog(id, v));
+            })
+            .map_err(|e| e.to_string())?;
         } else {
             native::keys(&view, self.proxy.clone()).map_err(|e| e.to_string())?;
             native::watch_page(&view, id, self.proxy.clone()).map_err(|e| e.to_string())?;
@@ -334,6 +349,10 @@ impl Browser {
                 id,
                 view,
                 log,
+                frames,
+                busy,
+                notes: vec![],
+                loading: false,
                 url: String::new(),
                 pending: None,
                 wait_dom: false,
@@ -631,6 +650,21 @@ impl Browser {
                             let _ = t.view.focus();
                         }
                         "mute" => native::toggle_mute(&t.view),
+                        // A page that cannot answer, or holds typed text, stays awake.
+                        "sleep" => {
+                            let proxy = self.proxy.clone();
+                            let script = "!!window.__searchitTyped?.()";
+                            native::run_all(
+                                &t.view,
+                                &t.frames,
+                                |_| script.into(),
+                                move |all| {
+                                    if all[0].1 == false && all.iter().all(|(_, v)| *v != true) {
+                                        let _ = proxy.send_event(Cmd::Idle(id));
+                                    }
+                                },
+                            )?;
+                        }
                         "clear" => {
                             let proxy = self.proxy.clone();
                             native::clear_data(&t.view, move |ok| {
@@ -914,6 +948,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         active: 1,
         next: 1,
         shown: false,
+        accept: false,
         uploads: opt("--uploads").map(fs::canonicalize).transpose()?,
         max: opt("--max-tabs").unwrap_or("8".into()).parse()?,
     };
@@ -1097,14 +1132,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Cmd::Starting(i, nav) => {
                     if let Some(t) = app.tabs.get_mut(&i) {
                         t.navigation = Some(nav);
+                        t.loading = true;
                     }
                 }
                 Cmd::Dom(i, nav, url) => {
                     if let Some(t) = app.tabs.get_mut(&i)
-                        && t.wait_dom
                         && t.navigation == Some(nav)
-                        && web_url(&url)
                     {
+                        t.loading = false;
+                        if !t.wait_dom || !web_url(&url) {
+                            return;
+                        }
                         t.url = url.clone();
                         if let Some(tx) = t.pending.take() {
                             let _ = tx.send(Ok(url.chars().take(240).collect()));
@@ -1115,6 +1153,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     if let Some(t) = app.tabs.get_mut(&i)
                         && t.navigation == nav
                     {
+                        t.loading = false;
                         if let Some(ext) = t.booting.clone() {
                             if url == format!("chrome-extension://{ext}/blank.html") {
                                 let p = app.proxy.clone();
@@ -1150,14 +1189,25 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 Cmd::Popup(i, s) => {
                     if agent {
-                        if app.tabs.len() < session.max && app.policy.permits(&s) {
-                            session.next += 1;
-                            let _ = app.create(session.next, "default", &s);
+                        let short: String = s.chars().take(200).collect();
+                        let open = app.popup
+                            && app.tabs.len() < session.max
+                            && app.policy.permits(&s)
+                            && app.create(session.next + 1, "default", &s).is_ok();
+                        session.next += u64::from(open);
+                        if let Some(t) = app.tabs.get_mut(&i) {
+                            t.notes.push(if open {
+                                format!("opened tab {} {short}", session.next)
+                            } else {
+                                format!("new tab not opened, use open {short}")
+                            });
                         }
                     } else {
                         app.emit(json!(["popup", i, s]));
                     }
                 }
+                Cmd::Dialog(i, v) => session.dialog(&mut app, i, &v),
+                Cmd::Idle(i) => app.emit(json!(["idle", i])),
                 Cmd::Page(i, v) => {
                     if v["exited"] == true {
                         app.tabs.clear();

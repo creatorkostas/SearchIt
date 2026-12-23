@@ -35,15 +35,137 @@ pub fn cdp(
         )
     }
 }
-pub fn observe(view: &WebView, log: Log) -> windows_core::Result<()> {
+/// The frames of a page in order of creation. Slot 0 stands for the page itself.
+pub type Frames = Rc<RefCell<Vec<ICoreWebView2Frame2>>>;
+fn add_frame(frames: &Frames, frame: ICoreWebView2Frame) -> windows_core::Result<()> {
+    let mut token = 0;
+    if let Ok(nested) = frame.cast::<ICoreWebView2Frame7>() {
+        let all = frames.clone();
+        unsafe {
+            nested.add_FrameCreated(
+                &FrameChildFrameCreatedEventHandler::create(Box::new(move |_, args| {
+                    args.map_or(Ok(()), |a| add_frame(&all, a.Frame()?))
+                })),
+                &mut token,
+            )?;
+        }
+    }
+    let mut all = frames.borrow_mut();
+    // A new page starts over, so the numbers stay small.
+    if all.iter().all(gone) {
+        all.clear();
+    }
+    all.push(frame.cast()?);
+    Ok(())
+}
+fn gone(frame: &ICoreWebView2Frame2) -> bool {
+    let mut gone = BOOL::default();
+    unsafe { frame.IsDestroyed(&mut gone) }.is_err() || gone.as_bool()
+}
+pub fn watch_frames(view: &WebView) -> windows_core::Result<Frames> {
+    let frames = Frames::default();
+    let all = frames.clone();
+    let mut token = 0;
+    unsafe {
+        view.webview().cast::<ICoreWebView2_4>()?.add_FrameCreated(
+            &FrameCreatedEventHandler::create(Box::new(move |_, args| {
+                args.map_or(Ok(()), |a| add_frame(&all, a.Frame()?))
+            })),
+            &mut token,
+        )?;
+    }
+    Ok(frames)
+}
+/// Runs a script in one frame and hands over its result, or null if it could not run.
+pub fn run(
+    view: &WebView,
+    frames: &Frames,
+    slot: usize,
+    script: &str,
+    done: impl FnOnce(Value) + 'static,
+) -> std::result::Result<(), String> {
+    let handler = ExecuteScriptCompletedHandler::create(Box::new(move |_, s| {
+        done(serde_json::from_str(&s).unwrap_or_default());
+        Ok(())
+    }));
+    let script = HSTRING::from(script);
+    let frame = match slot {
+        0 => None,
+        _ => Some(
+            frames
+                .borrow()
+                .get(slot - 1)
+                .filter(|f| !gone(f))
+                .cloned()
+                .ok_or("Run snapshot again")?,
+        ),
+    };
+    unsafe {
+        match frame {
+            Some(frame) => frame.ExecuteScript(&script, &handler),
+            None => view.webview().ExecuteScript(&script, &handler),
+        }
+    }
+    .map_err(|e| e.to_string())
+}
+/// Runs a script in the page and all its frames. Results are in slot order.
+pub fn run_all(
+    view: &WebView,
+    frames: &Frames,
+    script: impl Fn(usize) -> String,
+    done: impl FnOnce(Vec<(usize, Value)>) + 'static,
+) -> std::result::Result<(), String> {
+    let mut slots = vec![0];
+    slots.extend(
+        frames
+            .borrow()
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| !gone(f))
+            .map(|(i, _)| i + 1),
+    );
+    let left = Rc::new(std::cell::Cell::new(slots.len()));
+    let results = Rc::new(RefCell::new(vec![]));
+    let done = Rc::new(std::cell::Cell::new(Some(done)));
+    for slot in slots {
+        let (left, all, done) = (left.clone(), results.clone(), done.clone());
+        let collect = move |v| {
+            all.borrow_mut().push((slot, v));
+            left.set(left.get() - 1);
+            if left.get() == 0
+                && let Some(done) = done.take()
+            {
+                let mut all = all.take();
+                all.sort_by_key(|(slot, _)| *slot);
+                done(all);
+            }
+        };
+        if run(view, frames, slot, &script(slot), collect.clone()).is_err() {
+            collect(Value::Null);
+        }
+    }
+    Ok(())
+}
+/// Requests in progress that may still change the page.
+pub type Busy = Rc<RefCell<std::collections::HashSet<String>>>;
+pub fn observe(
+    view: &WebView,
+    log: Log,
+    busy: Busy,
+    dialog: impl Fn(Value) + Clone + 'static,
+) -> windows_core::Result<()> {
     for name in [
         "Network.requestWillBeSent",
         "Network.responseReceived",
+        "Network.loadingFinished",
         "Network.loadingFailed",
         "Runtime.consoleAPICalled",
         "Runtime.exceptionThrown",
+        "Page.javascriptDialogOpening",
     ] {
         let entries = log.clone();
+        let busy = busy.clone();
+        let dialog = dialog.clone();
         unsafe {
             let receiver = view
                 .webview()
@@ -62,6 +184,27 @@ pub fn observe(view: &WebView, log: Log) -> windows_core::Result<()> {
                                     .take(350)
                                     .collect::<String>()
                             };
+                            let request = v["requestId"].as_str().unwrap_or("").to_owned();
+                            match name {
+                                "Page.javascriptDialogOpening" => {
+                                    dialog(v);
+                                    return Ok(());
+                                }
+                                "Network.requestWillBeSent" => {
+                                    let kind = v["type"].as_str().unwrap_or("");
+                                    if matches!(kind, "Document" | "XHR" | "Fetch" | "Script") {
+                                        busy.borrow_mut().insert(request);
+                                    }
+                                }
+                                "Network.loadingFinished" => {
+                                    busy.borrow_mut().remove(&request);
+                                    return Ok(());
+                                }
+                                "Network.loadingFailed" => {
+                                    busy.borrow_mut().remove(&request);
+                                }
+                                _ => {}
+                            }
                             let row = match name {
                                 "Network.requestWillBeSent" => json!([
                                     "request",
@@ -107,10 +250,19 @@ pub fn observe(view: &WebView, log: Log) -> windows_core::Result<()> {
         json!({"maxTotalBufferSize":65536,"maxResourceBufferSize":16384,"maxPostDataSize":0}),
         |_| {},
     )?;
-    for m in ["Runtime.enable", "Performance.enable"] {
+    for m in ["Runtime.enable", "Performance.enable", "Page.enable"] {
         cdp(view, m, json!({}), |_| {})?;
     }
-    Ok(())
+    files_dialog(view, false)
+}
+/// Whether a page may open the Windows file picker.
+pub fn files_dialog(view: &WebView, allow: bool) -> windows_core::Result<()> {
+    cdp(
+        view,
+        "Page.setInterceptFileChooserDialog",
+        json!({"enabled":!allow}),
+        |_| {},
+    )
 }
 
 fn enabled_id(ext: &ICoreWebView2BrowserExtension) -> Option<String> {

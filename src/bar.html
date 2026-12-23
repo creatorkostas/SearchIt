@@ -754,7 +754,7 @@ function settings(){
  setting('Tabs','',choice([['vertical','Sidebar'],['horizontal','Top'],['compact','Hidden']],state.layout,later(v=>state.layout=v))),
  node('h3','Search and tabs'),
  setting('Search engine','',pick(Object.entries(engines).map(([k,v])=>[k,v[0]]),state.engine,v=>state.engine=v,'Search engine')),
- setting('Put unused tabs to sleep','Frees memory. Sleeping tabs reload when opened and lose unsent form text.',pick([[5,'After 5 minutes'],[15,'After 15 minutes'],[30,'After 30 minutes'],[60,'After 1 hour'],[1440,'After 1 day']],state.minutes,v=>state.minutes=+v,'Sleep after')),
+ setting('Put unused tabs to sleep','Frees memory. Sleeping tabs reload when opened. Tabs holding text you typed stay awake.',pick([[5,'After 5 minutes'],[15,'After 15 minutes'],[30,'After 30 minutes'],[60,'After 1 hour'],[1440,'After 1 day']],state.minutes,v=>state.minutes=+v,'Sleep after')),
  node('h3','Default browser and updates'),...aboutRows(),
  setting('Check for updates automatically','Asks GitHub shortly after launch and once a day. Nothing installs until you choose Update.',choice([[false,'Off'],[true,'On']],state.updates!==false,v=>{state.updates=v;save()})),
  node('h3','Privacy and security'),
@@ -969,6 +969,7 @@ window.receive=([type,i,value,flag,extra])=>{
   updateRow(t);if(t===active())toolbar()
   return
  }
+ if(type==='idle'){if(unused(t)){hibernate(t);render()}return}
  if(type==='popup'){fresh(value,t.container);return}
  if(type==='extension'){
    t.ubo=value
@@ -993,10 +994,9 @@ const autoCheck=()=>{if(!privateMode&&state.updates!==false&&!update.busy&&!upda
 setTimeout(autoCheck,10000);setInterval(autoCheck,864e5)
 // The choice happens in Windows Settings, so look again on return.
 onfocus=()=>{if(aboutOpen())send('about')}
-setInterval(()=>{
- let changed=false
- for(const t of state.tabs)if(t!==active()&&t.id!==secondary&&!t.audio&&living.has(t.id)&&Date.now()-t.used>state.minutes*60000){hibernate(t);changed=true}
- if(changed)render()
-},30000)
+const unused=t=>t!==active()&&t.id!==secondary&&!t.audio&&living.has(t.id)&&Date.now()-t.used>state.minutes*60000
+// The page answers with 'idle' unless it holds typed text.
+const sleepUnused=()=>state.tabs.filter(unused).forEach(t=>send('sleep',{id:t.id}))
+setInterval(sleepUnused,30000)
 send('ready')
 </script>

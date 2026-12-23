@@ -70,6 +70,16 @@ async function main(){
    await j(`window.copied='';copy=t=>copied=t;panel.querySelector('[title="Copy password"]').click()`);await until('password shown',()=>j(`copied==='s3,cret-π'`))
    await j(`send('forget',{container:'default',row:1});send('logins',{container:'default'})`);await until('password removed',()=>j(`panel.textContent.includes('No saved passwords')`),120)
   }
+  // Unused tabs sleep, except when they hold typed text
+  await j(`open('${u}typed')`);await until('typed page',()=>j(`active().title==='/typed'&&!active().loading`))
+  const form=await a.connect('native-default',t=>t.url.endsWith('/typed'))
+  await form.js('a.focus()');await form.cdp('Input.insertText',{text:'half a letter'})
+  await j(`window.typed=state.active;fresh('${u}plain')`);await until('plain page',()=>j(`active().title==='/plain'&&!active().loading`))
+  await j(`window.plain=state.active;fresh('${u}last')`);await until('last page',()=>j(`active().title==='/last'&&!active().loading`))
+  const asleep=n=>j(`!!state.tabs.find(t=>t.id===${n}).sleep`)
+  await j('for(const t of state.tabs)if(t!==active())t.used=0;sleepUnused()')
+  await until('plain tab sleeps',()=>asleep('plain'));await delay(300);ok('typed tab stays awake',!await asleep('typed'))
+  await form.js(`a.value=''`);await j('sleepUnused()');await until('emptied tab sleeps',()=>asleep('typed'))
   // Restarted sessions keep the list
   await j('flush()');await delay(400)
  }finally{await a.stop()}

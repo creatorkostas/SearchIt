@@ -39,7 +39,7 @@ When uBlock Origin is enabled, SearchIt lets the extension initialize in its own
 - Start SearchIt with an address to open it. A profile runs in one window: launching it again passes the address to the open window.
 - **Ctrl+Shift+S** splits with the most recently used other page. **Alt+Enter** in the address bar opens a Glance overlay. Keep it as a tab or dismiss it. Picture-in-picture targets the first video on the main page and depends on site and WebView2 support.
 - **Ctrl+D** bookmarks, **Ctrl+H** opens history, **Ctrl+J** lists downloads, where you can pause, continue, cancel, open or find them. A download goes on when you close its tab, but not when you close SearchIt. **Ctrl+Shift+N** opens a private window. Private windows skip session persistence.
-- Workspaces organize tabs. Named container tabs separate WebView2 site data. Reuse a name to share its login across workspaces. The default container is shared. Restoring or hibernating a tab saves its URL and title. **Hibernation discards unsaved forms, in-page state and back history.** The default timeout for background tabs is 15 minutes.
+- Workspaces organize tabs. Named container tabs separate WebView2 site data. Reuse a name to share its login across workspaces. The default container is shared. Restoring or hibernating a tab saves its URL and title. **Hibernation discards unsaved forms, in-page state and back history.** The default timeout for background tabs is 15 minutes. Tabs that play sound or hold text you typed stay awake. Search boxes do not count. Putting a tab to sleep yourself skips that check.
 - The address bar suggests up to seven unique URLs from local bookmarks and history. Use the up and down arrows to select a result, Enter to open it or Alt+Enter to preview it. Pressing Enter without selecting a suggestion uses the typed address or search query. Search defaults to DuckDuckGo and can be changed in Settings. Local shortcuts include !w, !gh, !yt, !g, !ddg, !mdn, !so and !r followed by a query.
 - **Ctrl+plus**, **Ctrl+minus**, **Ctrl+0** and Ctrl with the mouse wheel zoom. SearchIt remembers the zoom of each site.
 - **Ctrl+O** opens a web page, PDF, picture or other file from this PC. You can also type a path in the address bar or start SearchIt with one. Files on network shares are not opened.
@@ -100,14 +100,14 @@ Restart the client session. Each stdio server starts without a renderer and crea
 |---|---|
 | --ubo | Consent to load the full extension and its networking. Local lists work without this flag. |
 | --allow example.org,cdn.example.org | Restrict HTTP(S) browsing and intercepted requests to exact hosts. Include subdomains individually. |
-| --read-only | Deny agent click, fill, submit, upload and takeover. Reject intercepted non-read HTTP methods. |
+| --read-only | Deny agent click, fill, submit, press, upload and takeover. Reject intercepted non-read HTTP methods. |
 | --fast | Text-first browsing. Skip images, media, fonts and CSS motion. MCP open and new return at DOMContentLoaded by default. Keep this off for visual work. |
 | --disable images,media,fonts,animations | Suppress selected resource types and CSS motion. |
 | --max-tabs 4 | Set the agent tab cap. Default 8. |
 | --sleep-idle | Ask WebView2 to suspend hidden tabs after five seconds without browser actions. A new action resumes them. Timers, background media and live updates may pause. |
 | --no-idle-trim | Disable automatic working-set trimming and idle suspension. |
 | --idle 900 | Exit after inactivity in seconds. Zero disables the timer. EOF also closes the session. |
-| --popups | Open allowed HTTP(S) popups as new background tabs. Otherwise deny them. |
+| --popups | Open allowed HTTP(S) popups as new background tabs. Otherwise deny them and report the address. |
 | --uploads DIR | Permit file selection from this directory. Disabled by default. |
 | --downloads DIR | Permit downloads to this directory. Disabled by default. |
 
@@ -115,21 +115,27 @@ These controls apply to SearchIt actions and intercepted requests. They are not 
 
 ## Agent tool
 
-Call **browse** with one action per request or a list of steps. For example, after opening a page, ask for a snapshot and use the returned control numbers.
+Call **browse** with one action per request or a list of steps. Actions take a control's number from a snapshot, or its name. They wait for the page to settle and return what changed, so a snapshot or diff in between is rarely needed.
 
 ```json
 {"action":"open","url":"https://example.org/"}
-{"action":"snapshot","tokens":240}
+{"action":"fill","name":"Email","text":"ann@example.org"}
+{"action":"click","name":"Sign in"}
+{"action":"snapshot","text":"checkout"}
 {"action":"batch","steps":[{"action":"read","limit":400},{"action":"structured","kind":"links"}]}
 ```
 
 | Actions | Arguments and behavior |
 |---|---|
 | open, back, forward, reload | Open takes url. For open or new, set waitUntil to dom to start reading before late resources finish, or load for normal navigation completion. Use wait for dynamic text. |
-| snapshot, diff | Numbered controls and changes since the previous snapshot or diff. References follow DOM nodes until navigation. Diff includes control changes and the first 160 characters of main text. |
+| snapshot, diff | Numbered controls with their values, options and states, and changes since the last listing. Pass text to a snapshot to list only controls whose line contains those words. Numbers follow DOM nodes until navigation. Diff gives up to five new lines of text, new or changed controls after **+** and the numbers of removed ones after **-**. |
 | read, markdown, search | Extract main content, basic Markdown or lines matching text. Offset counts characters for read and markdown and matching lines for search. |
 | structured | kind is links, prices, tables or forms. Offset skips items. |
-| click, fill, submit | Use ref from snapshot. Supply text for fill. Submit targets the control's form. |
+| click, hover, fill, submit | Take ref, or name to match a control by its label. An ambiguous name returns the candidates. Click and hover use real mouse input and report what covers a control. Fill takes text, and picks a dropdown option by its name. Submit targets the control's form. |
+| press | A key in text, such as Enter, ArrowDown, a or Control+a. Goes to the focused control, or to ref or name. |
+| scroll | Text is up, down, top or bottom, or use ref to scroll to a control. |
+| Results of actions | Click, hover, fill, submit, press, scroll, back, forward and reload return the changes, up to 95 tokens, or the start of a newly opened page, up to 240. They wait at least 0.1 seconds, up to 3 for requests and 10 for a page. **still loading** means that was not enough. Changes that come later need wait. |
+| Dialogs | Confirm and prompt dialogs are dismissed and reported. Repeat the action with accept set to true to confirm. |
 | wait | Wait for text, with timeout in milliseconds capped at 15,000. |
 | batch | Supply 1–20 steps. Stops on error. Earlier steps stay applied. No nesting, screenshots or replay inside a batch. |
 | history, replay | List session action indexes or rerun one index. Up to 100 successful actions are retained in memory, including entered text. Replay can repeat side effects. |
@@ -141,7 +147,7 @@ Call **browse** with one action per request or a list of steps. For example, aft
 | timing | Current document host, title, HTTP status, DOMContentLoaded and load event times in milliseconds, resource count and extension registration state. A zero loadMs means the event has not finished. |
 | metrics | Current page JS heap, DOM counts, cumulative task and script time when available. |
 
-The default snapshot and diff text ceilings are 480 and 95 tokens using o200k_base. A tokens argument overrides these defaults for individual text results. Limits exclude MCP framing. Other tokenizers can differ. Limit sets a character ceiling up to 8,000. For snapshot, offset skips controls. Main-document extraction does not traverse frames or shadow roots.
+The default snapshot and diff text ceilings are 480 and 95 tokens using o200k_base. A tokens argument overrides these defaults for individual text results. Limits exclude MCP framing. Other tokenizers can differ. Limit sets a character ceiling up to 8,000. For snapshot, offset skips controls. Controls, wait and results of actions cover frames and open shadow roots. Read, markdown, search and structured cover the main document only. Uploads and element screenshots work in the main page only. Closed shadow roots stay hidden, and controls in a frame inside another frame get a scripted click.
 
 ## Verify
 
@@ -151,6 +157,7 @@ cargo clippy --all-targets -- -D warnings
 cargo build --locked
 node tests/smoke.mjs
 node tests/agent.mjs
+node tests/tasks.mjs
 node tests/blocking.mjs
 node tests/desktop.mjs
 node tests/speed.mjs
@@ -162,7 +169,7 @@ node tests/features.mjs
 .\scripts\benchmark.ps1 -WithView
 ```
 
-Tests use loopback fixtures, synthetic import data and isolated test profiles. The desktop test uses a debug-only test harness. It times 100 tab selections, 60 address-bar edits with 12,000 synthetic records and time from Enter to a local fixture title after a one-second pause. Tab selection and edit timings measure JavaScript handler work, excluding actual display painting. The benchmark measures MCP ping and optionally first tab creation, then samples the process tree. Summed working sets may count shared pages more than once. Profile initialization, activity, filter compilation and WebView2 version affect results.
+Tests use loopback fixtures, synthetic import data and isolated test profiles. The tasks test does ten everyday agent jobs, such as signing in or paying inside a frame, and reports calls and approximate tokens. The desktop test uses a debug-only test harness. It times 100 tab selections, 60 address-bar edits with 12,000 synthetic records and time from Enter to a local fixture title after a one-second pause. Tab selection and edit timings measure JavaScript handler work, excluding actual display painting. The benchmark measures MCP ping and optionally first tab creation, then samples the process tree. Summed working sets may count shared pages more than once. Profile initialization, activity, filter compilation and WebView2 version affect results.
 
 ## Memory and page-load benchmarks
 
