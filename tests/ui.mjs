@@ -23,6 +23,6 @@ export async function attach(profile){
 }
 export async function start(exe,profile,{keep=false,args=[],env={}}={}){
  if(!keep)rmSync(profileRoot(profile),{recursive:true,force:true})
- const child=spawn(exe,['--profile',profile,...args],{stdio:'ignore',env:{...process.env,...env,WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:'--remote-debugging-port=0'}})
+ const child=spawn(exe,[...args,'--profile',profile],{stdio:'ignore',env:{...process.env,...env,WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:'--remote-debugging-port=0'}})
  return {child,...await attach(profile),stop:async()=>{const e=once(child,'exit');child.kill();await e}}
 }

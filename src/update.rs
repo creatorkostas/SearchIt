@@ -151,6 +151,7 @@ pub fn install() -> Value {
             return Err("The release has no searchit.exe".to_owned());
         }
         swap(&new, &dir, &old).map_err(|e| e.to_string())?;
+        crate::native::installed_version(&version);
         Ok(version)
     };
     match run() {
@@ -160,7 +161,10 @@ pub fn install() -> Value {
 }
 /// Starts the installed version with this window's options once this process has exited.
 pub fn restart() -> io::Result<()> {
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args().skip(1).peekable();
+    if args.peek().is_some_and(|a| crate::address(a).is_some()) {
+        args.next();
+    }
     let mut keep = Vec::new();
     while let Some(a) = args.next() {
         if a == "--wait-pid" {

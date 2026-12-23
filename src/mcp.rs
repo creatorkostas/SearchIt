@@ -19,6 +19,9 @@ pub enum Event {
     Page(u64, Value),
     Launch,
     Update(Value),
+    Picked(Value, std::path::PathBuf),
+    Transfer(Value),
+    Sites(Value),
     Exit,
 }
 const ACTIONS: &str = "open snapshot diff read markdown search structured click fill submit wait batch history replay new tabs switch close show hide network console screenshot upload downloads timing metrics back forward reload";

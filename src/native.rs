@@ -197,6 +197,9 @@ pub fn keys(view: &WebView, proxy: EventLoopProxy<Event>) -> windows_core::Resul
                             9 => Some("Tab".to_string()),
                             48..=57 | 65..=90 => char::from_u32(key).map(String::from),
                             k if k == VK_F11.0 => Some("F11".to_string()),
+                            k if k == VK_OEM_PLUS.0 || k == VK_ADD.0 => Some("+".to_string()),
+                            k if k == VK_OEM_MINUS.0 || k == VK_SUBTRACT.0 => Some("-".to_string()),
+                            k if k == VK_NUMPAD0.0 => Some("0".to_string()),
                             _ => None,
                         }
                     {
@@ -222,14 +225,6 @@ pub fn keys(view: &WebView, proxy: EventLoopProxy<Event>) -> windows_core::Resul
     }
     Ok(())
 }
-pub fn downloads(view: &WebView) -> windows_core::Result<()> {
-    unsafe {
-        view.webview()
-            .cast::<ICoreWebView2_9>()?
-            .OpenDefaultDownloadDialog()
-    }
-}
-
 pub fn low_memory(view: &WebView) {
     // Older runtimes can continue without this hint.
     unsafe {
@@ -357,25 +352,97 @@ pub fn watch_navigation(
     Ok(())
 }
 
+/// A hidden page that starts the browser process, and uBO, while the interface loads.
+#[derive(Default)]
+pub struct Warm {
+    pub environment: Option<ICoreWebView2Environment>,
+    controller: Option<ICoreWebView2Controller>,
+    done: bool,
+}
+impl Warm {
+    pub fn close(&mut self) {
+        self.done = true;
+        self.environment = None;
+        if let Some(c) = self.controller.take() {
+            let _ = unsafe { c.Close() };
+        }
+    }
+}
+/// The options must equal the ones wry uses for pages, or the runtime refuses the real page.
+pub fn warm(
+    window: isize,
+    data: &std::path::Path,
+    arguments: &str,
+    extensions: bool,
+) -> windows_core::Result<Rc<RefCell<Warm>>> {
+    use windows::Win32::{Foundation::HWND, Globalization::*};
+    let warm = Rc::new(RefCell::new(Warm::default()));
+    let slot = warm.clone();
+    let options = CoreWebView2EnvironmentOptions::default();
+    unsafe {
+        options.set_additional_browser_arguments(arguments.into());
+        options.set_are_browser_extensions_enabled(extensions);
+        let mut lang = [0; 85];
+        LCIDToLocaleName(
+            GetUserDefaultUILanguage() as u32,
+            Some(&mut lang),
+            LOCALE_ALLOW_NEUTRAL_NAMES,
+        );
+        options.set_language(String::from_utf16_lossy(&lang));
+        CreateCoreWebView2EnvironmentWithOptions(
+            windows_core::PCWSTR::null(),
+            &HSTRING::from(data),
+            &ICoreWebView2EnvironmentOptions::from(options),
+            &CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(move |_, env| {
+                let Some(env) = env.filter(|_| !slot.borrow().done) else {
+                    return Ok(());
+                };
+                slot.borrow_mut().environment = Some(env.clone());
+                env.CreateCoreWebView2Controller(
+                    HWND(window as _),
+                    &CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |_, c| {
+                        if let Some(c) = c {
+                            c.SetIsVisible(false)?;
+                            let mut warm = slot.borrow_mut();
+                            if warm.done {
+                                c.Close()?;
+                            } else {
+                                warm.controller = Some(c);
+                            }
+                        }
+                        Ok(())
+                    })),
+                )
+            })),
+        )?;
+    }
+    Ok(warm)
+}
+
 // uBO can reload a tab that navigates during filter initialization.
 // Observe the bundled extension from its own blank page before opening a site.
-pub fn wait_for_filters(view: &WebView, done: impl FnOnce() + 'static) -> windows_core::Result<()> {
+pub fn wait_for_filters(
+    view: &WebView,
+    done: impl FnOnce(bool) + 'static,
+) -> windows_core::Result<()> {
     let expression = r#"new Promise(resolve=>{
       const deadline=performance.now()+8000;
       const check=()=>{
         if(performance.now()>deadline){resolve(false);return}
         let bg;
-        try { bg=chrome.extension?.getBackgroundPage?.() }
+        try { bg=chrome.extension.getBackgroundPage() }
         catch {
-          // WebView2 can invalidate the first extension context during install.
-          const attempts=Number(sessionStorage.searchItRetries||0);
-          if(attempts>=3){resolve(false);return}
-          sessionStorage.searchItRetries=attempts+1;
-          setTimeout(()=>location.reload(),150);
+          // uBO restarts itself after its installation, which invalidates this page.
+          setTimeout(()=>resolve(false),50);
           return
         }
         const ready=bg?.µBlock?.supportStats?.allReadyAfter;
         if(!ready||ready==="?"){setTimeout(check,10);return}
+        // uBO keeps its ready-to-use filters only after 53 quiet seconds, so
+        // shorter sessions would rebuild them at every launch.
+        const u=bg.µBlock;
+        u.hiddenSettings.selfieDelayInSeconds=5;
+        if(u.selfieIsInvalid)u.selfieManager.destroy();
         resolve(true)
       };
       check();
@@ -384,11 +451,7 @@ pub fn wait_for_filters(view: &WebView, done: impl FnOnce() + 'static) -> window
         view,
         "Runtime.evaluate",
         json!({"expression":expression,"awaitPromise":true}),
-        move |r| {
-            if r.is_ok_and(|v| v["result"]["value"] == true) {
-                done()
-            }
-        },
+        move |r| done(r.is_ok_and(|v| v["result"]["value"] == true)),
     )
 }
 
@@ -578,6 +641,19 @@ pub fn watch_page(
             })),
             &mut token,
         )?;
+        // Ctrl with the mouse wheel zooms inside the runtime.
+        let tell = send.clone();
+        view.controller().add_ZoomFactorChanged(
+            &ZoomFactorChangedEventHandler::create(Box::new(move |controller, _| {
+                if let Some(controller) = controller {
+                    let mut zoom = 0.;
+                    controller.ZoomFactor(&mut zoom)?;
+                    tell(json!({"zoom":zoom}));
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
         if let Ok(core) = core.cast::<ICoreWebView2_8>() {
             let tell = send.clone();
             let sound = move |core: Option<ICoreWebView2>| {
@@ -691,18 +767,32 @@ pub fn is_default_browser() -> bool {
     }
 }
 
-/// Lists SearchIt as a browser for this Windows user, then opens the Windows page
-/// where the user picks it. Windows does not let programs make that choice.
-pub fn choose_default_browser() -> windows_core::Result<()> {
-    use windows::Win32::{
-        System::Registry::*,
-        UI::{Shell::*, WindowsAndMessaging::SW_SHOWNORMAL},
-    };
+fn set_value(key: &str, name: &str, value: &str) -> windows_core::Result<()> {
+    use windows::Win32::System::Registry::*;
+    let value: Vec<u16> = value.encode_utf16().chain([0]).collect();
+    unsafe {
+        RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(key),
+            &HSTRING::from(name),
+            REG_SZ.0,
+            Some(value.as_ptr().cast()),
+            (value.len() * 2) as u32,
+        )
+        .ok()
+    }
+}
+
+const CLIENT: &str = r"Software\Clients\StartMenuInternet\SearchIt";
+const APPS: &str = r"Software\RegisteredApplications";
+
+/// Lists SearchIt as a browser for this Windows user.
+pub fn register() -> windows_core::Result<()> {
+    use windows::Win32::UI::Shell::*;
     let exe = std::env::current_exe().map_err(windows_core::Error::from)?;
     let exe = exe.display();
     let class = format!(r"Software\Classes\{PROG_ID}");
-    let app = r"Software\Clients\StartMenuInternet\SearchIt";
-    let caps = format!(r"{app}\Capabilities");
+    let caps = format!(r"{CLIENT}\Capabilities");
     let icon = format!("{exe},0");
     for (key, name, value) in [
         (class.clone(), "", "SearchIt web page"),
@@ -713,10 +803,10 @@ pub fn choose_default_browser() -> windows_core::Result<()> {
             "",
             &format!(r#""{exe}" --open "%1""#),
         ),
-        (app.into(), "", "SearchIt"),
-        (format!(r"{app}\DefaultIcon"), "", &icon),
+        (CLIENT.into(), "", "SearchIt"),
+        (format!(r"{CLIENT}\DefaultIcon"), "", &icon),
         (
-            format!(r"{app}\shell\open\command"),
+            format!(r"{CLIENT}\shell\open\command"),
             "",
             &format!(r#""{exe}""#),
         ),
@@ -732,33 +822,279 @@ pub fn choose_default_browser() -> windows_core::Result<()> {
             "StartMenuInternet",
             "SearchIt",
         ),
-        (format!(r"{caps}\URLAssociations"), "http", PROG_ID),
-        (format!(r"{caps}\URLAssociations"), "https", PROG_ID),
-        (r"Software\RegisteredApplications".into(), "SearchIt", &caps),
+        (APPS.into(), "SearchIt", &caps),
     ] {
-        let value: Vec<u16> = value.encode_utf16().chain([0]).collect();
-        unsafe {
-            RegSetKeyValueW(
-                HKEY_CURRENT_USER,
-                &HSTRING::from(key),
-                &HSTRING::from(name),
-                REG_SZ.0,
-                Some(value.as_ptr().cast()),
-                (value.len() * 2) as u32,
-            )
-            .ok()?;
+        set_value(&key, name, value)?;
+    }
+    for scheme in ["http", "https"] {
+        set_value(&format!(r"{caps}\URLAssociations"), scheme, PROG_ID)?;
+    }
+    for ext in [".htm", ".html", ".xhtml", ".svg", ".pdf"] {
+        set_value(&format!(r"{caps}\FileAssociations"), ext, PROG_ID)?;
+    }
+    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
+    Ok(())
+}
+/// Removes what `register` added. Missing entries are fine.
+pub fn unregister() {
+    use windows::Win32::{System::Registry::*, UI::Shell::*};
+    unsafe {
+        let class = format!(r"Software\Classes\{PROG_ID}");
+        let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(class));
+        let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(CLIENT));
+        let name = HSTRING::from("SearchIt");
+        let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(APPS), &name);
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
+    }
+}
+/// Shows the new version in the Windows list of installed apps, if the installer was used.
+pub fn installed_version(version: &str) {
+    use windows::Win32::System::Registry::*;
+    let key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\SearchIt_is1";
+    let name = HSTRING::from("DisplayVersion");
+    unsafe {
+        if RegGetValueW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(key),
+            &name,
+            RRF_RT_REG_SZ,
+            None,
+            None,
+            None,
+        )
+        .is_ok()
+        {
+            let _ = set_value(key, "DisplayVersion", version);
         }
     }
-    unsafe {
-        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
-        ShellExecuteW(
-            None,
-            &HSTRING::from("open"),
-            &HSTRING::from("ms-settings:defaultapps?registeredAppUser=SearchIt"),
-            None,
-            None,
-            SW_SHOWNORMAL,
-        );
+}
+
+/// Opens a file, folder or Windows address with the program Windows picks for it.
+pub fn launch(target: &str) -> std::result::Result<(), String> {
+    use windows::Win32::UI::{Shell::*, WindowsAndMessaging::SW_SHOWNORMAL};
+    let (verb, target) = (HSTRING::from("open"), HSTRING::from(target));
+    let code = unsafe { ShellExecuteW(None, &verb, &target, None, None, SW_SHOWNORMAL) };
+    // ShellExecute reports success as any value above 32.
+    if code.0 as usize > 32 {
+        Ok(())
+    } else {
+        Err("Windows could not open this".into())
     }
-    Ok(())
+}
+/// Selects a file in File Explorer.
+pub fn reveal(path: &str) -> std::result::Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    std::process::Command::new("explorer.exe")
+        .raw_arg(format!("/select,\"{}\"", path.replace('"', "")))
+        .spawn()
+        .map(drop)
+        .map_err(|e| e.to_string())
+}
+/// Keeps a name alive while SearchIt runs, so the installer can ask to close it first.
+pub fn announce() {
+    use windows::Win32::System::Threading::CreateMutexW;
+    let _ = unsafe { CreateMutexW(None, false, &HSTRING::from("SearchItRunning")) };
+}
+
+/// Asks for a file. `save` is the suggested name when writing one.
+pub fn pick(
+    owner: isize,
+    filter: &str,
+    save: Option<&str>,
+    done: impl FnOnce(std::path::PathBuf) + Send + 'static,
+) {
+    use windows::Win32::{Foundation::HWND, UI::Controls::Dialogs::*};
+    let filter: Vec<u16> = filter
+        .replace('|', "\0")
+        .encode_utf16()
+        .chain([0, 0])
+        .collect();
+    let mut file = vec![0u16; 32768];
+    for (to, from) in file.iter_mut().zip(save.unwrap_or("").encode_utf16()) {
+        *to = from;
+    }
+    let saving = save.is_some();
+    // The dialog runs its own message loop, which must not block the browser.
+    std::thread::spawn(move || unsafe {
+        let mut ask = OPENFILENAMEW {
+            lStructSize: size_of::<OPENFILENAMEW>() as u32,
+            hwndOwner: HWND(owner as *mut _),
+            lpstrFilter: windows_core::PCWSTR(filter.as_ptr()),
+            lpstrFile: PWSTR(file.as_mut_ptr()),
+            nMaxFile: file.len() as u32,
+            Flags: OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_FILEMUSTEXIST | OFN_OVERWRITEPROMPT,
+            ..Default::default()
+        };
+        let ok = if saving {
+            GetSaveFileNameW(&mut ask)
+        } else {
+            GetOpenFileNameW(&mut ask)
+        };
+        if ok.as_bool() {
+            let end = file.iter().position(|c| *c == 0).unwrap_or(0);
+            done(String::from_utf16_lossy(&file[..end]).into());
+        }
+    });
+}
+
+/// Settings of a page view that the user can switch.
+pub fn protect(view: &WebView, smartscreen: bool, passwords: bool) -> windows_core::Result<()> {
+    unsafe {
+        let settings = view.webview().Settings()?;
+        settings
+            .cast::<ICoreWebView2Settings8>()?
+            .SetIsReputationCheckingRequired(smartscreen)?;
+        settings
+            .cast::<ICoreWebView2Settings4>()?
+            .SetIsPasswordAutosaveEnabled(passwords)
+    }
+}
+pub fn dev_tools(view: &WebView) -> windows_core::Result<()> {
+    unsafe { view.webview().OpenDevToolsWindow() }
+}
+
+fn permissions(view: &WebView) -> windows_core::Result<ICoreWebView2Profile4> {
+    unsafe { view.webview().cast::<ICoreWebView2_13>()?.Profile()?.cast() }
+}
+/// Sends every site permission that differs from the default as [kind, origin, state].
+pub fn sites(view: &WebView, proxy: EventLoopProxy<Event>) -> windows_core::Result<()> {
+    unsafe {
+        permissions(view)?.GetNonDefaultPermissionSettings(
+            &GetNonDefaultPermissionSettingsCompletedHandler::create(Box::new(move |_, list| {
+                let mut out = vec![];
+                if let Some(list) = list {
+                    let mut count = 0;
+                    list.Count(&mut count)?;
+                    for i in 0..count {
+                        let item = list.GetValueAtIndex(i)?;
+                        let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+                        let mut state = COREWEBVIEW2_PERMISSION_STATE::default();
+                        let mut origin = PWSTR::null();
+                        item.PermissionKind(&mut kind)?;
+                        item.PermissionState(&mut state)?;
+                        item.PermissionOrigin(&mut origin)?;
+                        out.push(json!([kind.0, take_pwstr(origin), state.0]));
+                    }
+                }
+                let _ = proxy.send_event(Event::Sites(out.into()));
+                Ok(())
+            })),
+        )
+    }
+}
+pub fn permit(
+    view: &WebView,
+    kind: i32,
+    origin: &str,
+    state: i32,
+    done: impl FnOnce() + 'static,
+) -> windows_core::Result<()> {
+    unsafe {
+        permissions(view)?.SetPermissionState(
+            COREWEBVIEW2_PERMISSION_KIND(kind),
+            &HSTRING::from(origin),
+            COREWEBVIEW2_PERMISSION_STATE(state),
+            &SetPermissionStateCompletedHandler::create(Box::new(move |_| {
+                done();
+                Ok(())
+            })),
+        )
+    }
+}
+
+thread_local! {
+    /// Downloads in progress, with the tab that started each.
+    static TRANSFERS: RefCell<std::collections::HashMap<u64, (u64, ICoreWebView2DownloadOperation)>> = RefCell::default();
+}
+/// Whether `tab`, or any tab, is still downloading. Closing its view would stop that.
+pub fn downloading(tab: Option<u64>) -> bool {
+    TRANSFERS.with_borrow(|all| all.values().any(|(t, _)| tab.is_none_or(|tab| tab == *t)))
+}
+pub fn steer_download(id: u64, action: &str) -> windows_core::Result<()> {
+    // Copied out first, because these calls report back before they return.
+    let found = TRANSFERS.with_borrow(|all| all.get(&id).map(|(_, op)| op.clone()));
+    let Some(op) = found else { return Ok(()) };
+    unsafe {
+        match action {
+            "pause" => op.Pause(),
+            "resume" => op.Resume(),
+            _ => op.Cancel(),
+        }
+    }
+}
+/// Replaces the runtime's download window with events for SearchIt's own list.
+pub fn watch_downloads(
+    view: &WebView,
+    tab: u64,
+    proxy: EventLoopProxy<Event>,
+) -> windows_core::Result<()> {
+    let mut token = 0;
+    unsafe {
+        view.webview()
+            .cast::<ICoreWebView2_4>()?
+            .add_DownloadStarting(
+                &DownloadStartingEventHandler::create(Box::new(move |_, args| {
+                    let Some(args) = args else { return Ok(()) };
+                    args.SetHandled(true)?;
+                    let op = args.DownloadOperation()?;
+                    // Unique across launches, because the list is saved.
+                    let mut id = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_millis() as u64;
+                    TRANSFERS.with_borrow_mut(|all| {
+                        while all.contains_key(&id) {
+                            id += 1;
+                        }
+                        all.insert(id, (tab, op.clone()));
+                    });
+                    let proxy = proxy.clone();
+                    let report = Rc::new(move |op: &ICoreWebView2DownloadOperation| {
+                        let (mut url, mut path) = (PWSTR::null(), PWSTR::null());
+                        let (mut got, mut total) = (0, 0);
+                        let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
+                        let mut paused = BOOL::default();
+                        op.Uri(&mut url)?;
+                        op.ResultFilePath(&mut path)?;
+                        op.BytesReceived(&mut got)?;
+                        op.TotalBytesToReceive(&mut total)?;
+                        op.State(&mut state)?;
+                        op.CanResume(&mut paused)?;
+                        // A paused download counts as interrupted but can go on.
+                        let state = match state {
+                            COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED => "done",
+                            COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED if paused.as_bool() => "paused",
+                            COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED => "failed",
+                            _ => "active",
+                        };
+                        if matches!(state, "done" | "failed") {
+                            TRANSFERS.with_borrow_mut(|all| all.remove(&id));
+                        }
+                        let _ = proxy.send_event(Event::Transfer(json!({"id":id,"url":take_pwstr(url),"path":take_pwstr(path),"got":got,"total":total,"state":state})));
+                        Ok(())
+                    });
+                    report(&op)?;
+                    let mut token = 0;
+                    let tell = report.clone();
+                    let last = std::cell::Cell::new(std::time::Instant::now());
+                    op.add_BytesReceivedChanged(
+                        &BytesReceivedChangedEventHandler::create(Box::new(move |op, _| {
+                            if last.get().elapsed().as_millis() < 250 {
+                                return Ok(());
+                            }
+                            last.set(std::time::Instant::now());
+                            op.as_ref().map_or(Ok(()), |op| tell(op))
+                        })),
+                        &mut token,
+                    )?;
+                    op.add_StateChanged(
+                        &StateChangedEventHandler::create(Box::new(move |op, _| {
+                            op.as_ref().map_or(Ok(()), |op| report(op))
+                        })),
+                        &mut token,
+                    )
+                })),
+                &mut token,
+            )
+    }
 }

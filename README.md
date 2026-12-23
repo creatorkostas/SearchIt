@@ -4,7 +4,9 @@ SearchIt uses Rust and the installed Microsoft Edge WebView2 Runtime. WebView2 u
 
 ## Run
 
-Extract the entire portable ZIP into a writable folder and run **searchit.exe**. Keep the adjacent **uBlock0.chromium** directory. Without it and the compiled filter cache, protection falls back to the small embedded host list.
+Run **SearchIt-Setup.exe**. It installs for your Windows account without administrator rights and adds SearchIt to the Start menu. Remove it from **Windows Settings → Apps**. The uninstaller asks whether to delete your bookmarks, history, passwords and sign-ins, and keeps them unless you choose Yes.
+
+Or extract the entire portable ZIP into a writable folder and run **searchit.exe**. Keep the adjacent **uBlock0.chromium** directory. Without it and the compiled filter cache, protection falls back to the small embedded host list.
 
 To build from source, install Rust stable for MSVC and Visual Studio C++ Build Tools, then run these PowerShell commands in the repository.
 
@@ -26,7 +28,7 @@ To read earlier without skipping resources, use **{"action":"open","url":"https:
 
 The regular launcher follows the system color preference. **SearchIt Light Pages.cmd** starts the browser with **--light-pages**, asking websites to use their light appearance for this run. This may avoid a second navigation when a website changes its theme on first visit. It keeps images, video, fonts and scripts enabled. It does not change Windows settings or switch uBlock Origin on or off.
 
-When uBlock Origin is enabled, SearchIt lets the extension initialize in its own blank page before opening the first website. A timeout protects against a missing readiness signal. Later launches and other tabs in the same container reuse the installed extension. SearchIt reinstalls it when its folder or manifest changes. New containers have independent registration. If the extension is enabled and SearchIt opens on a blank tab, initialization starts at launch, and that blank tab stays loaded, which uses more memory.
+When uBlock Origin is enabled, SearchIt lets the extension initialize in its own blank page before opening the first website. A timeout protects against a missing readiness signal. It also asks uBlock to save its compiled filters 5 seconds after they last changed instead of 53, so later launches load them ready-made. Until a session has lasted long enough to update the lists and save them, about 30 seconds the first time, each launch compiles them again. While the window is being drawn, SearchIt already starts the browser process of the last active tab. Later launches and other tabs in the same container reuse the installed extension. SearchIt reinstalls it when its folder or manifest changes. New containers have independent registration. If the extension is enabled and SearchIt opens on a blank tab, initialization starts at launch, and that blank tab stays loaded, which uses more memory.
 
 ## Desktop controls
 
@@ -36,22 +38,29 @@ When uBlock Origin is enabled, SearchIt lets the extension initialize in its own
 - Use **Ctrl+T** to create a tab, **Ctrl+W** to close, **Ctrl+Shift+T** to reopen, **Ctrl+L** for the address bar, **Ctrl+Tab** to cycle, **Ctrl+1–9** to jump and **F11** for full screen. Change the letter bindings in Settings.
 - Start SearchIt with an address to open it. A profile runs in one window: launching it again passes the address to the open window.
 - **Ctrl+Shift+S** splits with the most recently used other page. **Alt+Enter** in the address bar opens a Glance overlay. Keep it as a tab or dismiss it. Picture-in-picture targets the first video on the main page and depends on site and WebView2 support.
-- **Ctrl+D** bookmarks, **Ctrl+H** opens history, **Ctrl+J** calls WebView2's download dialog on a loaded page. **Ctrl+Shift+N** opens a private window. Private windows skip session persistence.
+- **Ctrl+D** bookmarks, **Ctrl+H** opens history, **Ctrl+J** lists downloads, where you can pause, continue, cancel, open or find them. A download goes on when you close its tab, but not when you close SearchIt. **Ctrl+Shift+N** opens a private window. Private windows skip session persistence.
 - Workspaces organize tabs. Named container tabs separate WebView2 site data. Reuse a name to share its login across workspaces. The default container is shared. Restoring or hibernating a tab saves its URL and title. **Hibernation discards unsaved forms, in-page state and back history.** The default timeout for background tabs is 15 minutes.
 - The address bar suggests up to seven unique URLs from local bookmarks and history. Use the up and down arrows to select a result, Enter to open it or Alt+Enter to preview it. Pressing Enter without selecting a suggestion uses the typed address or search query. Search defaults to DuckDuckGo and can be changed in Settings. Local shortcuts include !w, !gh, !yt, !g, !ddg, !mdn, !so and !r followed by a query.
-- To import, close the source browser and pick its profile under **Settings → Import**. For another location, enter the folder containing Zen's places.sqlite or Helium's Bookmarks and optionally History. The importer reads bookmarks and up to 2,000 recent history rows, flattens folders and deduplicates URLs. It skips passwords, cookies and payment data.
+- **Ctrl+plus**, **Ctrl+minus**, **Ctrl+0** and Ctrl with the mouse wheel zoom. SearchIt remembers the zoom of each site.
+- **Ctrl+O** opens a web page, PDF, picture or other file from this PC. You can also type a path in the address bar or start SearchIt with one. Files on network shares are not opened.
+- Click the icon at the left of the address bar for the permissions of that site. **Settings → Site permissions** lists every saved choice. Sites cannot play sound until you click on them, unless you allow it there. Permissions belong to the container.
+- The Library sorts bookmarks into folders. Export and import use the HTML file every browser understands.
+- To import bookmarks and history, pick a Chrome, Edge, Firefox, Zen or Helium profile under **Settings → Import and export**. For another location, enter the profile folder. The importer reads bookmarks with their folders and up to 2,000 recent history rows, and skips addresses you already have. If the other browser is open, its newest entries may be missing. It never reads passwords, cookies or payment data.
+- **Developer tools** are in the menu and on **F12**.
+
+## Passwords
+
+WebView2 offers to save a password when you sign in, and fills it in later. Passwords stay on this PC in the profile folder, encrypted for your Windows account. Each container has its own, and so does each uBlock Origin mode. Any program running under your account can read them, as with other Chromium browsers. **Settings → Saved passwords** lists, copies and removes them without asking for your Windows password.
+
+To bring passwords along, export a CSV file from your old browser or password manager and choose it under **Settings → Import passwords**. Existing entries are never changed. SearchIt closes and reopens your tabs, because WebView2 locks its password file. Delete the CSV file afterwards. WebView2 has no import function, so SearchIt adds the entries to its file directly. A future runtime could change that format, in which case the import stops with an error.
+
 - Resting the pointer on a link to another page of the same site fetches that page in advance, so the click opens sooner. The site sees that request even if you never click. Links to other sites are not preloaded because WebView2 prefetches bypass the local filter. Downloads and links whose address suggests an action or redirect, such as signing out, deleting or adding to a cart, are skipped by keyword. Preloading is off in private windows, agent sessions and runs with **--allow** or **--read-only**.
 - At launch and while you type in a blank tab, SearchIt prepares one empty renderer in the current container. This trades a temporary memory increase for a shorter delay after Enter. It sends no typed text to a search provider until you submit. An unused renderer is discarded after 30 seconds, unless full uBlock Origin is enabled. WebView2 and optional uBlock Origin background activity can begin during preparation.
 - SearchIt stores its own desktop state under %LOCALAPPDATA%\SearchIt. Use distinct profile names for simultaneous persistent windows. A session file that cannot be read is kept as session.damaged.json.
 
 ## Default browser
 
-**Settings → Default browser and updates → Choose in Windows** lists SearchIt as a browser for your Windows account and opens the Windows page where you press **Set default**. Windows does not let programs make that choice themselves. Local .htm and .html files stay with their current program. If you move the SearchIt folder, press the button again. Before deleting SearchIt, choose another browser in Windows and run these commands to remove the entry.
-
-```powershell
-Remove-Item -Recurse HKCU:\Software\Classes\SearchItURL, HKCU:\Software\Clients\StartMenuInternet\SearchIt
-Remove-ItemProperty HKCU:\Software\RegisteredApplications SearchIt
-```
+**Settings → Default browser and updates → Choose in Windows** lists SearchIt as a browser for your Windows account and opens the Windows page where you press **Set default**. Windows does not let programs make that choice themselves. **Set default** also offers .htm, .html, .xhtml, .svg and .pdf files. If you move the SearchIt folder, press the button again. The uninstaller removes the entry. If you use the ZIP, choose another browser in Windows and run **searchit.exe --unregister** before you delete the folder.
 
 ## Updates
 
@@ -60,8 +69,8 @@ The desktop window asks GitHub for the latest release shortly after launch and o
 To publish a release:
 
 1. Raise **version** in Cargo.toml and run **cargo build --release**, which also updates Cargo.lock.
-2. Run **.\scripts\package.ps1**, commit and push.
-3. Run the **gh release create** command it prints, or create a release on GitHub with the tag **v** plus that version and attach **SearchIt-Windows-x64.zip** under that exact name.
+2. Run **.\scripts\package.ps1**, commit and push. It builds the ZIP and the installer. The first run downloads Inno Setup into target\inno and checks its SHA-256 digest.
+3. Run the **gh release create** command it prints, or create a release on GitHub with the tag **v** plus that version and attach both files. The updater needs **SearchIt-Windows-x64.zip** under that exact name.
 
 Drafts and pre-releases are not offered. The repository must be public and match **repository** in Cargo.toml.
 
@@ -71,7 +80,9 @@ Local filtering uses adblock-rust with EasyList and EasyPrivacy from the downloa
 
 To enable the **full uBlock Origin extension**, turn on **Settings → uBlock Origin**. On a loaded tab, open its dashboard from the same section for filters, rules and settings. Switching modes reloads tabs with separate cookies. The extension can fetch updates independently. SearchIt does not send telemetry or remote address suggestions. Its only request of its own is the update check described above. WebView2 and loaded sites can make their own connections.
 
-The extension is the original Manifest V2 package. The installed runtime loaded its background page and dashboard, but extension-only filtering failed the local ad-image test. SearchIt therefore keeps its own network filtering active, including on sites trusted in the extension. There is no guarantee of Helium parity, native toolbar popup support, or compatibility after a WebView2 update.
+The extension is the original Manifest V2 package. With WebView2 159 its network blocking, element hiding and scriptlets all work, and tests/features.mjs checks them. SearchIt keeps its own network filtering active as well, including on sites trusted in the extension. There is no native toolbar popup. Microsoft could end Manifest V2 support in a WebView2 update, which would leave only the built-in filters.
+
+**Microsoft SmartScreen** warns about phishing pages and dangerous downloads in the desktop window. It sends some addresses and file details to Microsoft. Turn it off under **Settings → Privacy and security**. Agent sessions run without it.
 
 ## Connect Codex or Claude Code
 
@@ -146,6 +157,7 @@ node tests/speed.mjs
 node tests/preload.mjs
 node tests/interface.mjs
 node tests/update.mjs
+node tests/features.mjs
 .\scripts\benchmark.ps1
 .\scripts\benchmark.ps1 -WithView
 ```

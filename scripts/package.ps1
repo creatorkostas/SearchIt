@@ -22,9 +22,18 @@ try {
         if (!$zip.GetEntry($entry)) { throw "Missing $entry" }
     }
     Get-Item $archive | Select-Object FullName,Length
-    Write-Host "To publish: gh release create v$version `"$archive`" --generate-notes"
 } finally {
     $zip.Dispose()
 }
+# The installer carries exactly what the ZIP does.
+$stage = Join-Path $root 'target\stage'
+Remove-Item $stage -Recurse -Force -ErrorAction Ignore
+Expand-Archive $archive $stage
+if (!(Test-Path (Join-Path $root 'target\inno\ISCC.exe'))) { & (Join-Path $PSScriptRoot 'get-inno.ps1') }
+& (Join-Path $root 'target\inno\ISCC.exe') /Qp "/DVersion=$version" "/DFiles=$stage" (Join-Path $PSScriptRoot 'installer.iss')
+if ($LASTEXITCODE) { throw 'The installer did not build' }
+$setup = Join-Path $root 'target\SearchIt-Setup.exe'
+Get-Item $setup | Select-Object FullName,Length
+Write-Host "To publish: gh release create v$version `"$archive`" `"$setup`" --generate-notes"
 
 

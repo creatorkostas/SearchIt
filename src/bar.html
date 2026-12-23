@@ -130,6 +130,8 @@ h2{font-size:17px;font-weight:600;margin:0}p{margin:0;line-height:1.5;text-wrap:
 .swatches .on{outline:2px solid var(--ink);outline-offset:2px}
 .entry{display:flex;align-items:center;border-radius:8px}.entry:hover,.entry:focus-within{background:var(--hover)}.entry button:hover{background:none}
 .entry .mini{opacity:0;padding:7px}.entry:hover .mini,.entry .mini:focus-visible{opacity:1}
+.zoom{display:flex;align-items:center;padding:0 0 0 10px}.zoom button{width:34px;justify-content:center;padding:7px 0}.zoom .now{width:56px}
+.bin .url{max-width:45%}
 .empty{padding:36px 0;text-align:center;color:var(--dim)}
 #toast{display:flex;align-items:center;gap:10px;padding:6px 8px 6px 14px;min-height:42px;max-width:460px}
 #toast.plain{padding-right:14px}
@@ -142,7 +144,7 @@ h2{font-size:17px;font-weight:600;margin:0}p{margin:0;line-height:1.5;text-wrap:
 <header id="head">
 <button class="icon" id="toggle" title="Hide or show the sidebar (Ctrl+Shift+B)"></button>
 <button class="icon" id="back" title="Back (Alt+Left)"></button><button class="icon" id="forward" title="Forward (Alt+Right)"></button><button class="icon" id="reload"></button>
-<div id="wide"><button class="icon" id="split" title="Split view (Ctrl+Shift+S)"></button><button class="icon" id="menu" title="Menu" aria-haspopup="menu"></button>
+<div id="wide"><button class="icon" id="loads" title="Downloads" hidden></button><button class="icon" id="split" title="Split view (Ctrl+Shift+S)"></button><button class="icon" id="menu" title="Menu" aria-haspopup="menu"></button>
 <nav id="frame"><button id="min" title="Minimize"></button><button id="max" title="Maximize"></button><button id="close" title="Close"></button></nav></div>
 </header>
 <div id="pill"><button id="site" tabindex="-1"></button><input id="address" placeholder="Search or enter address" aria-label="Address and search" autocomplete="off" spellcheck="false"><button id="shield"></button><button id="star"></button><div id="bar" hidden></div></div>
@@ -175,19 +177,19 @@ const art={
  peek:'<rect x="3" y="4" width="18" height="16" rx="3"/><rect x="8" y="8.500" width="8" height="7" rx="1.500"/>',pip:'<rect x="3" y="4" width="18" height="16" rx="3"/><rect x="12" y="12" width="6" height="5" rx="1"/>',undo:'<path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/>',
  box:'<path d="M4 8.500 12 4l8 4.500v7L12 20l-8-4.500zM4 8.500l8 4.500 8-4.500M12 13v7"/>',sound:'<path d="M5 10v4h3l4 3.500v-11L8 10zM16 9.500a3.500 3.500 0 0 1 0 5"/>',mute:'<path d="M5 10v4h3l4 3.500v-11L8 10zM16 10l4 4m0-4-4 4"/>',
  pin:'<path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7"/>',copy:'<rect x="9" y="9" width="11" height="11" rx="2.500"/><path d="M15 9V6.500A2.500 2.500 0 0 0 12.500 4h-6A2.500 2.500 0 0 0 4 6.500v6A2.500 2.500 0 0 0 6.500 15H9"/>',moon:'<path d="M19.500 14A8 8 0 1 1 10 4.500a6.500 6.500 0 0 0 9.500 9.500z"/>',
- move:'<path d="M4 12h15m-5-5 5 5-5 5"/>',edit:'<path d="m5 19 1-4L16 5l3 3L9 18z"/>',bin:'<path d="M5 7h14M10 7V4.500h4V7M7 7l1 13h8l1-13"/>',keys:'<rect x="3" y="6" width="18" height="12" rx="2.500"/><path d="M7 10h.01M11 10h.01M15 10h.01M8 14h8"/>'
+ move:'<path d="M4 12h15m-5-5 5 5-5 5"/>',edit:'<path d="m5 19 1-4L16 5l3 3L9 18z"/>',bin:'<path d="M5 7h14M10 7V4.500h4V7M7 7l1 13h8l1-13"/>',folder:'<path d="M3.500 7A2 2 0 0 1 5.500 5H9l2.200 2.500h7.300a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>',code:'<path d="m8.500 7-5 5 5 5M15.500 7l5 5-5 5"/>',pause:'<path d="M9 6v12M15 6v12"/>',play:'<path d="M8 5.500v13l10.500-6.500z"/>',keys:'<rect x="3" y="6" width="18" height="12" rx="2.500"/><path d="M7 10h.01M11 10h.01M15 10h.01M8 14h8"/>'
 }
 const svg=name=>`<svg viewBox="0 0 24 24" aria-hidden="true">${art[name]}</svg>`
 const icon=name=>{const e=document.createElement('template');e.innerHTML=svg(name);return e.content.firstChild}
 const paint=(el,name)=>{if(el.dataset.art!==name){el.querySelector('svg')?.remove();el.prepend(icon(name));el.dataset.art=name}}
-const defaults={New:'T',Close:'W',Address:'L',Bookmark:'D',History:'H',Downloads:'J',Private:'Shift+N',Compact:'Shift+B',Split:'Shift+S',Glance:'Shift+G',Reopen:'Shift+T',Next:'Shift+K'}
-const labels={New:'New tab',Close:'Close tab',Address:'Focus address bar',Bookmark:'Bookmark page',History:'History',Downloads:'Downloads',Private:'New private window',Compact:'Hide or show sidebar',Split:'Split view',Glance:'Preview a page',Reopen:'Reopen closed tab',Next:'Next tab'}
-const fixed=['Tab','Shift+Tab','1','2','3','4','5','6','7','8','9','F11']
+const defaults={New:'T',Close:'W',Address:'L',Bookmark:'D',History:'H',Downloads:'J',Private:'Shift+N',Compact:'Shift+B',Split:'Shift+S',Glance:'Shift+G',Reopen:'Shift+T',Next:'Shift+K',Open:'O'}
+const labels={New:'New tab',Close:'Close tab',Address:'Focus address bar',Bookmark:'Bookmark page',History:'History',Downloads:'Downloads',Private:'New private window',Compact:'Hide or show sidebar',Split:'Split view',Glance:'Preview a page',Reopen:'Reopen closed tab',Next:'Next tab',Open:'Open file'}
+const fixed=['Tab','Shift+Tab','1','2','3','4','5','6','7','8','9','F11','+','Shift++','-','0']
 const tints={Lagoon:[195,.045],Moss:[150,.045],Ember:[48,.05],Rose:[5,.045],Iris:[290,.045],Graphite:[230,.008]}
 const engines={ddg:['DuckDuckGo','https://duckduckgo.com/?q='],g:['Google','https://www.google.com/search?q='],b:['Bing','https://www.bing.com/search?q='],br:['Brave Search','https://search.brave.com/search?q=']}
 const bangs={w:'https://en.wikipedia.org/wiki/Special:Search?search=',gh:'https://github.com/search?q=',yt:'https://www.youtube.com/results?search_query=',mdn:'https://developer.mozilla.org/en-US/search?q=',so:'https://stackoverflow.com/search?q=',r:'https://www.reddit.com/search/?q=',...Object.fromEntries(Object.entries(engines).map(([k,v])=>[k,v[1]]))}
-let state={tabs:[],active:0,space:'Home',spaces:['Home'],tints:{},icons:{},bookmarks:[],history:[],keys:{...defaults},layout:'vertical',minutes:15,theme:'auto',engine:'ddg'}
-let next=0,secondary=0,peek=null,privateMode=false,closed=[],living=new Set(),timer,toastTimer,reveal=false,full=false,profiles=[],about={},update={}
+let state={tabs:[],active:0,space:'Home',spaces:['Home'],tints:{},icons:{},bookmarks:[],history:[],keys:{...defaults},layout:'vertical',minutes:15,theme:'auto',engine:'ddg',downloads:[],zoom:{},smartscreen:true,passwords:true}
+let next=0,secondary=0,peek=null,privateMode=false,closed=[],living=new Set(),timer,toastTimer,reveal=false,full=false,profiles=[],about={},update={},sites=[],showSites=null
 const active=()=>state.tabs.find(t=>t.id===state.active)
 const local=()=>state.tabs.filter(t=>t.space===state.space)
 const save=()=>{if(privateMode)return;clearTimeout(timer);timer=setTimeout(flush,100)}
@@ -216,7 +218,8 @@ function urlFor(raw){
  const q=raw.trim()
  const m=q.match(/^!(\w+)\s+(.+)/)
  if(m&&Object.hasOwn(bangs,m[1]))return bangs[m[1]]+encodeURIComponent(m[2])
- if(/^https?:\/\//i.test(q))return q
+ if(/^(https?|file):\/\//i.test(q))return q
+ if(/^[a-z]:[\\/]/i.test(q))return 'file:///'+encodeURI(q.replaceAll('\\','/')).replaceAll('#','%23').replaceAll('?','%3F')
  if(/^(localhost|127\.0\.0\.1)(:|\/|$)/.test(q))return 'http://'+q
  if(/^[^\s/:]+\.[^\s]+$/.test(q))return 'https://'+q
  return (engines[state.engine]||engines.ddg)[1]+encodeURIComponent(q)
@@ -228,7 +231,7 @@ function layout(){
  const page={x:left,y:top,w:innerWidth-left-8,h:innerHeight-top-8}
  const covered=full&&t?.url
  // The address bar docks in the toolbar, or sits in the middle of a blank tab.
- const from=Math.max(left,156),room=innerWidth-from-228,blank=!t?.url
+ const from=Math.max(left,156),room=innerWidth-from-($('loads').hidden?228:264),blank=!t?.url
  const w=blank?Math.min(620,page.w-48):Math.min(620,room),spot=blank
   ?{left:page.x+(page.w-w)/2,top:page.y+Math.max(78,page.h*.27),width:w,height:58}
   :{left:from+(room-w)/2,top:7,width:w,height:34}
@@ -245,7 +248,7 @@ function layout(){
  const visible=[],regions=[]
  const put=(t,x,y,w,h,r=10)=>{
   if(!t?.url||t.crashed)return
-  living.add(t.id)
+  if(!living.has(t.id)){living.add(t.id);t.zoom=1}
   visible.push({id:t.id,container:t.container,url:t.url,x,y,w,h})
   regions.push([x,y,w,h,r,false])
  }
@@ -329,14 +332,19 @@ function toolbar(){
  $('back').disabled=!t?.back;$('forward').disabled=!t?.forward;$('reload').disabled=!url
  paint($('reload'),t?.loading?'stop':'reload');$('reload').title=t?.loading?'Stop loading':'Reload (Ctrl+R)'
  $('bar').hidden=!t?.loading||!url
- paint($('site'),!url?'search':/^https:/i.test(url)?'lock':'warn')
- $('site').title=!url?'Search':/^https:/i.test(url)?'Connection is encrypted':'Connection is not encrypted'
+ paint($('site'),!url?'search':isFile(url)?'folder':/^https:/i.test(url)?'lock':'warn')
+ $('site').title=url?connection(url)+'. Site permissions':'Search'
+ const busy=state.downloads.filter(d=>d.state==='active').length
+ $('loads').hidden=!state.downloads.some(d=>d.live);$('loads').classList.toggle('primary',!!busy)
+ $('loads').title=busy?`Downloads (${busy} running)`:'Downloads (Ctrl+'+state.keys.Downloads+')'
  const marked=state.bookmarks.some(b=>b[1]===url)
  $('star').classList.toggle('on',marked);$('star').title=marked?'Remove bookmark (Ctrl+D)':'Bookmark this page (Ctrl+D)'
  $('shield').title=t?.ubo?'Protection: uBlock Origin and local filters':'Protection: local filters'
  pill.classList.toggle('on',!!url)
  if(document.activeElement!==address)address.value=pretty(url)
 }
+const isFile=url=>/^file:/i.test(url)
+const connection=url=>isFile(url)?'File on this PC':/^https:/i.test(url)?'Connection is encrypted':'Connection is not encrypted'
 let lastSpaces,lastLook
 function render(){
  const t=active(),m=mode()
@@ -386,7 +394,7 @@ function home(){
 }
 function drop(id){previousLayout=null;send('drop',{id});living.delete(id)}
 function dismiss(){if(peek)drop(peek.id);peek=null;$('glance').hidden=true}
-function shut(){panel.hidden=true;anchor=null}
+function shut(){panel.hidden=true;anchor=null;showSites=null}
 function select(id){
  dismiss();shut();address.blur();reveal=false
  if(secondary===id)secondary=state.active
@@ -420,8 +428,8 @@ function open(url){
 function focusAddress(){shut();layout();send('focus');address.focus();address.select()}
 function hide(){shut();render()}
 function show(kind,at,...items){
- dismiss();panel.hidden=false;panel.dataset.kind=kind;anchor=at
- delete panel.dataset.suggest
+ dismiss();panel.hidden=false;panel.dataset.kind=kind;anchor=at;showSites=null
+ delete panel.dataset.suggest;delete panel.dataset.view
  panel.className=kind==='sheet'?'sheet':'scroll'
  panel.replaceChildren(...items)
  panel.setAttribute('aria-label',{menu:'Menu',suggest:'Suggestions'}[kind]||panel.querySelector('h2')?.textContent||'')
@@ -435,6 +443,7 @@ function sheet(title,...items){
 const below=el=>{const r=el.getBoundingClientRect();return [r.left,r.bottom+4]}
 function list(at,...items){show('menu',at,...items.filter(Boolean).map(i=>{
  if(i==='-')return node('hr','')
+ if(i instanceof Node)return i
  const [art,text,fn,hint,cls]=i,b=btn('',()=>{shut();layout();fn()},cls||'',art)
  b.append(node('span',text,'grow'));if(hint)b.append(node('kbd','Ctrl+'+hint));return b
 }))}
@@ -486,10 +495,11 @@ function spaceMenu(){
  },0,'danger'])
  const box=swatches();box.style.padding='8px 10px 12px';panel.prepend(box);layout()
 }
+function copy(text,done){const a=node('textarea',text);document.body.append(a);a.select();document.execCommand('copy');a.remove();toast(done)}
 function tabMenu(t,e){
  list([e.clientX,e.clientY],['pin',t.pin?'Unpin':'Pin',()=>{t.pin=!t.pin;render()}],
  t.url&&['copy','Duplicate',()=>fresh(t.url,t.container)],
- t.url&&['copy','Copy address',()=>{const a=node('textarea',t.url);document.body.append(a);a.select();document.execCommand('copy');a.remove();toast('Address copied')}],
+ t.url&&['copy','Copy address',()=>copy(t.url,'Address copied')],
  t.id!==state.active&&t.url&&!t.sleep&&['moon','Put to sleep',()=>{if(t.id===secondary)secondary=0;hibernate(t);render()}],
  ...state.spaces.filter(s=>s!==t.space).map(s=>['move','Move to '+s,()=>{t.space=s;if(t.id===state.active){const last=local()[0];if(last)select(last.id);else fresh()}else{if(t.id===secondary)secondary=0;render()}}]),
  '-',['stop','Close',()=>closeTab(t.id),state.keys.Close],local().length>1&&['stop','Close other tabs',()=>{for(const o of local())if(o!==t&&!o.pin)closeTab(o.id);select(t.id)}])
@@ -500,28 +510,118 @@ function bookmark(){
  if(i<0)state.bookmarks.unshift([t.title||t.url,t.url]);else state.bookmarks.splice(i,1)
  toast(i<0?'Bookmark added':'Bookmark removed');render()
 }
-function library(key,query=''){
+// Bookmarks are [title, address, folder]. Nested folder names are joined with " / ".
+const inside=folder=>state.bookmarks.filter(b=>b[2]===folder||b[2]?.startsWith(folder+' / '))
+function subfolders(folder){
+ const start=folder?folder+' / ':'',names=new Set()
+ for(const b of state.bookmarks)if(b[2]&&b[2].startsWith(start)&&b[2]!==folder)names.add(b[2].slice(start.length).split(' / ')[0])
+ return [...names].sort((a,b)=>a.localeCompare(b)).map(n=>start+n)
+}
+const allFolders=(folder='')=>subfolders(folder).flatMap(f=>[f,...allFolders(f)])
+// Renaming to an empty name moves the contents one level up.
+function refile(from,to){for(const b of inside(from))b[2]=(to+b[2].slice(from.length)).replace(/^ \/ /,'');save()}
+function moveBookmark(e,at){
+ const back=()=>library('bookmarks','',e[2]||''),put=folder=>{e[2]=folder;save();back()}
+ list(at,['star','No folder',()=>put(''),0,e[2]?'':'primary'],...allFolders().map(f=>['folder',f,()=>put(f),0,f===e[2]?'primary':'']),'-',['plus','New folder',()=>ask('New folder',s=>put(s.slice(0,80)),'Name, such as Recipes','Move here')])
+}
+function folderRow(folder){
+ const r=node('div','','entry'),name=folder.split(' / ').at(-1),up=folder.split(' / ').slice(0,-1).join(' / '),n=inside(folder).length
+ const b=btn('',()=>library('bookmarks','',folder),'grow');b.style.display='flex';b.append(icon('folder'),node('span',name,'grow'),node('span',n+(n===1?' bookmark':' bookmarks'),'dim'))
+ r.append(b,iconBtn('edit','Rename folder',()=>ask('Rename folder',s=>{refile(folder,(up?up+' / ':'')+s.replaceAll(' / ','/').slice(0,80));library('bookmarks','',up)},'','Rename',name),'mini'),
+ iconBtn('bin','Remove folder and keep its bookmarks',()=>{refile(folder,up);library('bookmarks','',up)},'mini'))
+ return r
+}
+function exportBookmarks(){
+ const esc=s=>{const e=node('i',s);return e.innerHTML.replaceAll('"','&quot;')}
+ const level=folder=>'<DL><p>\n'+subfolders(folder).map(f=>'<DT><H3>'+esc(f.split(' / ').at(-1))+'</H3>\n'+level(f)).join('')+state.bookmarks.filter(b=>(b[2]||'')===folder).map(b=>`<DT><A HREF="${esc(b[1])}">${esc(b[0])}</A>\n`).join('')+'</DL><p>\n'
+ return '<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">\n<TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n'+level('')
+}
+function readBookmarks(text){
+ return [...new DOMParser().parseFromString(text,'text/html').querySelectorAll('a[href]')].filter(a=>/^https?:/i.test(a.getAttribute('href'))).map(a=>{
+  const path=[]
+  for(let dl=a.closest('dl');dl;dl=dl.parentElement?.closest('dl')){
+   const h=dl.previousElementSibling
+   if(h?.tagName==='H3'&&!h.hasAttribute('personal_toolbar_folder')&&h.textContent.trim())path.unshift(h.textContent.trim().replaceAll(' / ','/'))
+  }
+  return [a.textContent.trim()||a.getAttribute('href'),a.getAttribute('href'),path.join(' / ')]
+ })
+}
+function merge(lists){
+ let added=0
+ for(const [k,list] of Object.entries(lists)){
+  const seen=new Map(state[k].map(b=>[b[1],b]))
+  for(const b of list){
+   const old=seen.get(b[1])
+   if(!old){state[k].push(b);seen.set(b[1],b);added++}
+   // An earlier import may have dropped the folders.
+   else if(k==='bookmarks'&&b[2]&&!old[2])old[2]=b[2]
+  }
+ }
+ save();toast(added?`Imported ${added} new bookmarks and pages`:'Everything there was already imported')
+}
+const size=n=>{const i=n<1e3?0:Math.min(4,Math.floor(Math.log10(n)/3));return (n/1e3**i).toFixed(i&&n/1e3**i<100?1:0)+' '+['B','KB','MB','GB','TB'][i]}
+const fileName=d=>d.path.split(/[\\/]/).pop()
+const progress=d=>({done:size(d.got),failed:d.cancelled?'Cancelled':'Did not finish'})[d.state]||(d.state==='paused'?'Paused, ':'')+size(d.got)+(d.total>0?' of '+size(d.total):'')
+function downloadRow(d){
+ const r=node('div','','entry'),b=btn('',()=>{if(d.state==='done')send('file',{path:d.path})},'grow'),act=(art,title,act)=>iconBtn(art,title,()=>send('transfer',{id:d.id,act}),'mini')
+ b.style.display='flex';b.title=d.path+'\n'+d.url;b.append(favicon(d.url),node('span',fileName(d),'grow'),node('span',progress(d),'dim'));r.dataset.download=d.id;r.append(b)
+ if(d.state==='active')r.append(act('pause','Pause','pause'))
+ if(d.state==='paused')r.append(act('play','Continue','resume'))
+ if(d.state==='active'||d.state==='paused')r.append(iconBtn('stop','Cancel',()=>{d.cancelled=true;send('transfer',{id:d.id,act:'cancel'})},'mini'))
+ else{
+  if(d.state==='done')r.append(iconBtn('folder','Show in folder',()=>send('file',{path:d.path,show:true}),'mini'))
+  r.append(iconBtn('bin','Remove from this list',()=>{state.downloads.splice(state.downloads.indexOf(d),1);save();r.remove();toolbar()},'mini'))
+ }
+ return r
+}
+function transfer(i){
+ let d=state.downloads.find(d=>d.id===i.id)
+ const was=d?.state
+ if(!d){d={at:Date.now(),live:true};state.downloads.unshift(d);state.downloads.length=Math.min(200,state.downloads.length)}
+ Object.assign(d,i)
+ const open=!panel.hidden&&panel.dataset.view==='downloads'
+ if(was===d.state){const e=open&&panel.querySelector(`[data-download="${d.id}"] .dim`);if(e)e.textContent=progress(d);return}
+ save();toolbar()
+ if(open)library('downloads',panel.querySelector('input').value)
+ else if(d.state==='done')toast(fileName(d)+' downloaded','Open',()=>send('file',{path:d.path}))
+ else if(!was)toast('Downloading '+fileName(d),'Show',()=>library('downloads'))
+ else if(d.state==='failed'&&!d.cancelled)toast(fileName(d)+' did not finish','Show',()=>library('downloads'))
+ layout()
+}
+// Closing the window would stop a running download.
+function leave(go){if(state.downloads.some(d=>d.state==='active'))toast('A download is still running','Close anyway',go);else go()}
+function library(key,query='',folder=''){
  const entries=state[key],find=node('input','','field grow'),out=node('div',''),seg=node('div','','seg')
- for(const k of ['bookmarks','history'])seg.append(btn(k==='history'?'History':'Bookmarks',()=>library(k,find.value),k===key?'on':''))
+ for(const [k,name] of [['bookmarks','Bookmarks'],['history','History'],['downloads','Downloads']])seg.append(btn(name,()=>library(k,find.value),k===key?'on':''))
  find.placeholder='Search '+key;find.setAttribute('aria-label',find.placeholder);find.value=query
  const day=at=>{if(!at)return 'Earlier';const days=Math.round((new Date().setHours(0,0,0,0)-new Date(at).setHours(0,0,0,0))/864e5);return days<1?'Today':days<2?'Yesterday':new Date(at).toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long'})}
  const fill=()=>{
   const q=find.value.trim().toLowerCase(),hits=[]
-  for(const e of entries){if(!q||(e[0]+' '+e[1]).toLowerCase().includes(q))hits.push(e);if(hits.length>200)break}
+  const text=key==='downloads'?d=>fileName(d)+' '+d.url:e=>e[0]+' '+e[1],here=key==='bookmarks'&&!q
+  for(const e of entries){if(here?(e[2]||'')===folder:!q||text(e).toLowerCase().includes(q))hits.push(e);if(hits.length>200)break}
   let group;out.replaceChildren()
+  if(here){
+   if(folder)out.append(btn(folder,()=>library('bookmarks','',folder.split(' / ').slice(0,-1).join(' / ')),'','back'))
+   out.append(...subfolders(folder).map(folderRow))
+  }
   for(const e of hits.slice(0,200)){
+   if(key==='downloads'){out.append(downloadRow(e));continue}
    if(key==='history'&&group!==day(e[2]))out.append(node('h3',group=day(e[2])))
    const r=node('div','','entry'),b=btn('',()=>open(e[1]),'grow');b.style.display='flex'
    const name=node('span',e[0],'grow');b.append(favicon(e[1]),name,node('span',host(e[1]),'dim'));b.title=e[1]
-   r.append(b,iconBtn('peek','Preview',()=>glance(e[1]),'mini'),iconBtn('bin','Remove',()=>{entries.splice(entries.indexOf(e),1);save();r.remove()},'mini'));out.append(r)
+   r.append(b,iconBtn('peek','Preview',()=>glance(e[1]),'mini'))
+   if(key==='bookmarks')r.append(iconBtn('folder','Move to a folder',ev=>moveBookmark(e,[ev.clientX,ev.clientY]),'mini'))
+   r.append(iconBtn('bin','Remove',()=>{entries.splice(entries.indexOf(e),1);save();r.remove()},'mini'));out.append(r)
   }
-  if(!hits.length)out.append(node('p',q?`Nothing matches “${find.value.trim()}”.`:key==='history'?'Pages you visit will appear here.':'Press Ctrl+'+state.keys.Bookmark+' on a page to bookmark it.','empty'))
+  if(!hits.length&&!(here&&out.children.length))out.append(node('p',q?`Nothing matches “${find.value.trim()}”.`:key==='history'?'Pages you visit will appear here.':key==='downloads'?'Files you download will appear here.':'Press Ctrl+'+state.keys.Bookmark+' on a page to bookmark it.','empty'))
   if(hits.length>200)out.append(node('p','Showing the first 200. Search to narrow the list.','empty'))
  }
  find.oninput=fill;fill()
  const bar=node('div','');bar.style.cssText='display:flex;gap:10px;padding-bottom:12px';bar.append(seg,find)
  if(key==='history'&&entries.length)bar.append(btn('Clear history',()=>{const old=state.history;state.history=[];lastHome='';library('history');save();toast('History cleared','Undo',()=>{state.history=old;save();if(!panel.hidden)library('history')})},'soft'))
- sheet('Library',bar,out);find.focus()
+ if(key==='bookmarks'&&entries.length)bar.append(btn('Export…',()=>send('pick',{what:'export',html:exportBookmarks()}),'soft'))
+ if(key==='downloads'&&entries.some(d=>d.state==='done'||d.state==='failed'))bar.append(btn('Clear list',()=>{state.downloads=state.downloads.filter(d=>d.state==='active'||d.state==='paused');save();library('downloads');toolbar()},'soft'))
+ sheet('Library',bar,out);panel.dataset.view=key;find.focus()
 }
 function glance(url){
  dismiss();peek={id:++next,url,container:active().container,space:state.space,pin:false}
@@ -537,13 +637,76 @@ function split(){
 function hibernate(t){drop(t.id);t.sleep=true;t.ubo=t.loading=t.audio=false}
 const nav=op=>send(op,{id:state.active})
 const cycle=n=>{const tabs=local();select(tabs[(tabs.indexOf(active())+n+tabs.length)%tabs.length].id)}
-const actions={New:()=>{if(active()?.url)fresh();else focusAddress()},Close:()=>closeTab(state.active),Address:focusAddress,Bookmark:bookmark,History:()=>library('history'),Downloads:()=>{if(!living.has(state.active)){toast('Open a page to see its downloads');return}hide();nav('downloads')},Private:()=>send('private'),Compact:()=>{state.layout=state.layout==='compact'?'vertical':'compact';reveal=false;hide()},Split:split,Glance:()=>ask('Preview a page',s=>glance(urlFor(s)),'Search or enter address','Preview'),Reopen:reopen,Next:()=>cycle(1)}
-function protect(on){
- state.extension=on
+const actions={New:()=>{if(active()?.url)fresh();else focusAddress()},Close:()=>closeTab(state.active),Address:focusAddress,Bookmark:bookmark,History:()=>library('history'),Downloads:()=>library('downloads'),Open:()=>send('pick',{what:'page'}),Private:()=>send('private'),Compact:()=>{state.layout=state.layout==='compact'?'vertical':'compact';reveal=false;hide()},Split:split,Glance:()=>ask('Preview a page',s=>glance(urlFor(s)),'Search or enter address','Preview'),Reopen:reopen,Next:()=>cycle(1)}
+function protect(on){state.extension=on;send('consent',{enabled:on});restartPages()}
+// The native side closed every page. Drawing the layout opens them again.
+function restartPages(){
  previousLayout=null;living.clear()
  for(const t of state.tabs)t.ubo=t.loading=false
- send('consent',{enabled:on});render()
+ render()
  clearTimeout(warmTimer);warmId=warming=null;prepareBlank(true)
+}
+// Container settings need a live page view, so a blank tab gets one first.
+function engage(){
+ const t=active()
+ if(!living.has(t.id)&&warmId!==t.id){if(warmId)send('discard',{id:warmId});if(!t.url)warmId=t.id;send('prepare',{id:t.id,container:t.container})}
+ return t
+}
+const kinds={2:'Camera',1:'Microphone',3:'Location',4:'Notifications',9:'Play sound without a click',6:'Read the clipboard',7:'Several downloads at once',8:'Edit files you choose',5:'Motion sensors',10:'Installed fonts',11:'MIDI devices',12:'Window placement'}
+const originOf=url=>{try{return new URL(url).origin}catch{return url}}
+function permission(kind,origin){
+ const e=node('select','','field'),now=sites.find(s=>s[0]==kind&&originOf(s[1])===origin)?.[2]||0
+ e.setAttribute('aria-label',kinds[kind]+' for '+origin)
+ e.append(...[[0,kind==9?'Block':'Ask'],[1,'Allow'],...(kind==9?[]:[[2,'Block']])].map(([v,t])=>new Option(t,v,false,v===now)))
+ e.onchange=()=>send('permit',{id:engage().id,kind:+kind,origin,state:+e.value});return e
+}
+function siteInfo(){
+ const t=active();if(!t.url){focusAddress();return}
+ const origin=originOf(t.url),h=node('h2',isFile(t.url)?'Local file':host(t.url)),out=node('div','')
+ h.style.cssText='padding:10px 10px 2px;font-size:15px';out.style.padding='8px 10px 6px'
+ const note=node('p',connection(t.url)+'.','dim');note.style.padding='0 10px'
+ const fill=()=>{if(!isFile(t.url))out.replaceChildren(...[2,1,3,4,9,6,7].map(k=>setting(kinds[k],'',permission(k,origin))));layout()}
+ show('ask',below(pill),h,note,out);showSites=fill;fill();send('sites',{id:engage().id})
+}
+function allSites(){
+ const out=node('div','')
+ const fill=()=>{
+  const by=Object.groupBy(sites.filter(s=>kinds[s[0]]),s=>originOf(s[1]))
+  out.replaceChildren(...Object.entries(by).flatMap(([origin,list])=>[node('h3',origin.replace(/^https:\/\//,'')),...list.map(([k])=>setting(kinds[k],'',permission(k,origin)))]))
+  if(!sites.length)out.append(node('p','No site has a saved choice yet. Sites ask before they use your camera, microphone or location.','empty'))
+ }
+ sheet('Site permissions',out);showSites=fill;fill();send('sites',{id:engage().id})
+}
+let showLogins
+function logins(){
+ const box=active().container,find=node('input','','field grow'),out=node('div','')
+ find.placeholder='Search passwords';find.setAttribute('aria-label',find.placeholder);find.style.width='100%'
+ showLogins=rows=>{
+  const fill=()=>{
+   const q=find.value.trim().toLowerCase(),hits=rows.filter(r=>(r[1]+' '+r[2]).toLowerCase().includes(q))
+   out.replaceChildren(...hits.slice(0,200).map(([row,url,user])=>{
+    const r=node('div','','entry'),b=btn('',()=>open(url),'grow');b.style.display='flex';b.title=url;b.append(favicon(url),node('span',host(url),'grow'),node('span',user||'No user name','dim'))
+    r.append(b,iconBtn('copy','Copy password',()=>send('reveal',{container:box,row}),'mini'),iconBtn('bin','Remove',()=>toast('Remove this password? Your tabs will reload.','Remove',()=>{send('forget',{container:box,row});send('logins',{container:box})}),'mini'));return r
+   }))
+   if(!hits.length)out.append(node('p',q?'Nothing matches.':'No saved passwords in this container yet. SearchIt offers to save one when you sign in.','empty'))
+   if(hits.length>200)out.append(node('p','Showing the first 200. Search to narrow the list.','empty'))
+  }
+  find.oninput=fill;fill()
+ }
+ sheet('Saved passwords',find,out);panel.dataset.view='logins';find.focus();send('logins',{container:box})
+}
+const zooms=[.25,.33,.5,.67,.75,.8,.9,1,1.1,1.25,1.5,1.75,2,2.5,3,4,5],zoomKey=t=>host(t.url)||'file'
+// Each site keeps its own zoom, also after a restart.
+const applyZoom=t=>{const factor=state.zoom[zoomKey(t)]||1;if(living.has(t.id)&&Math.abs((t.zoom||1)-factor)>.005){t.zoom=factor;send('zoom',{id:t.id,factor})}}
+function keepZoom(t,factor){
+ if(Math.abs(factor-1)<.005)delete state.zoom[zoomKey(t)];else state.zoom[zoomKey(t)]=factor
+ save();for(const o of state.tabs)if(o.url&&zoomKey(o)===zoomKey(t))applyZoom(o)
+}
+function zoom(step){
+ const t=active();if(!t.url)return
+ const now=state.zoom[zoomKey(t)]||1,to=!step?1:step>0?zooms.find(z=>z>now+.005)||5:zooms.findLast(z=>z<now-.005)||.25
+ keepZoom(t,to)
+ const label=panel.querySelector('.zoom .now');if(!panel.hidden&&label)label.textContent=Math.round(to*100)+'%';else toast('Zoom '+Math.round(to*100)+'%',...(to===1?[]:['Reset',()=>zoom(0)]))
 }
 function choice(options,now,fn){
  const box=node('div','','seg')
@@ -554,7 +717,7 @@ function setting(title,text,...controls){const d=node('div','');d.append(node('d
 const aboutOpen=()=>!panel.hidden&&!!panel.querySelector('[data-about]')
 const checkUpdates=()=>{update={busy:'Checking for updates…'};showAbout();send('check')}
 function installUpdate(){update={install:true,busy:`Downloading version ${update.version}…`};if(aboutOpen())showAbout();else toast(update.busy);send('update')}
-function restart(){flush();send('restart')}
+function restart(){leave(()=>{flush();send('restart')})}
 function aboutRows(){
  const {busy,error,version,ready,current}=update
  const d=setting('Default browser',about.default?'Links from other apps open in SearchIt.':'Windows opens its settings, where you choose SearchIt for links.',...(about.default?[]:[btn('Choose in Windows',()=>send('default'),'soft')]))
@@ -568,7 +731,8 @@ function settings(){
  send('about')
  const pick=(options,now,fn,label)=>{const e=node('select','','field');e.setAttribute('aria-label',label);e.append(...options.map(([v,t])=>new Option(t,v,false,String(v)===String(now))));e.onchange=()=>{fn(e.value);save()};return e}
  const importRow=node('div','');importRow.style.cssText='display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;max-width:60%'
- importRow.append(...profiles.map(([app,name,path])=>{const b=btn(app+' · '+name.replace(/^\w{8}\./,''),()=>send('import',{path}),'soft');b.title=path;return b}),btn('Other folder…',()=>ask('Import from a profile folder',path=>send('import',{path}),'Full path to a Zen or Helium profile','Import'),'soft'))
+ const prefs=k=>v=>{state[k]=v;sendPrefs();save()},onOff=[[false,'Off'],[true,'On']]
+ importRow.append(...profiles.map(([app,name,path])=>{const b=btn(app+' · '+name.replace(/^\w{8}\./,''),()=>send('import',{path}),'soft');b.title=path;return b}),btn('Other folder…',()=>ask('Import from a profile folder',path=>send('import',{path}),'Full path to a browser profile','Import'),'soft'))
  const keys=Object.entries(state.keys).map(([name,value])=>{
   const e=node('input','','field');e.value='Ctrl+'+value;e.readOnly=true;e.style.width='130px';e.setAttribute('aria-label',labels[name]+' shortcut')
   e.onfocus=()=>{e.value='Press keys…'};e.onblur=()=>{e.value='Ctrl+'+state.keys[name]}
@@ -593,23 +757,32 @@ function settings(){
  setting('Put unused tabs to sleep','Frees memory. Sleeping tabs reload when opened and lose unsent form text.',pick([[5,'After 5 minutes'],[15,'After 15 minutes'],[30,'After 30 minutes'],[60,'After 1 hour'],[1440,'After 1 day']],state.minutes,v=>state.minutes=+v,'Sleep after')),
  node('h3','Default browser and updates'),...aboutRows(),
  setting('Check for updates automatically','Asks GitHub shortly after launch and once a day. Nothing installs until you choose Update.',choice([[false,'Off'],[true,'On']],state.updates!==false,v=>{state.updates=v;save()})),
- node('h3','Privacy'),
+ node('h3','Privacy and security'),
+ setting('Warn about dangerous sites and downloads','Microsoft SmartScreen checks addresses and files for phishing and malware. It sends some of them to Microsoft.',choice(onOff,state.smartscreen!==false,prefs('smartscreen'))),
+ setting('Site permissions','Camera, microphone, location, notifications and sound, per site.',btn('Review',allSites,'soft')),
  setting('uBlock Origin','Adds the full extension to the built-in EasyList and EasyPrivacy filters. It downloads its own filter updates. Switching reloads your tabs and uses separate sign-ins.',choice([[false,'Off'],[true,'On']],!!state.extension,protect)),
  ...(state.extension?[setting('uBlock Origin dashboard','Filter lists, rules and trusted sites.',btn('Open',()=>{if(!active().ubo){toast('Open a page first');return}hide();nav('ubo')},'soft'))]:[]),
  setting('Cookies and site data','Signs you out of sites in the current tab’s container.',btn('Clear',()=>{if(!living.has(state.active)){toast('Open a page first');return}nav('clear')},'soft danger')),
- node('h3','Import'),
- setting('Bookmarks and history','Close the other browser first. Passwords are never read.',importRow),
+ node('h3','Passwords'),
+ setting('Offer to save passwords','Kept on this PC, encrypted for your Windows account, separately for each container.',choice(onOff,state.passwords!==false,prefs('passwords'))),
+ setting('Saved passwords','',btn('View',logins,'soft')),
+ setting('Import passwords','In your old browser or password manager, export a CSV file and choose it here. Your tabs reload. Delete the file afterwards, because anyone can read it.',btn('Choose CSV file…',()=>send('pick',{what:'passwords',container:active().container}),'soft')),
+ node('h3','Import and export'),
+ setting('Bookmarks and history','Reads the profile of another browser on this PC.',importRow),
+ setting('Bookmark file','The HTML file that every browser can export and import.',btn('Import…',()=>send('pick',{what:'bookmarks'}),'soft'),btn('Export…',()=>send('pick',{what:'export',html:exportBookmarks()}),'soft')),
  node('h3','Keyboard shortcuts'),...keys)
 }
 function menu(){
  const at=below($('menu'))
- const k=state.keys
- list(at,['plus','New tab',actions.New,k.New],['box','New container tab',newContainer],['mask','New private window',actions.Private,k.Private],['undo','Reopen closed tab',reopen,k.Reopen],'-',
+ const k=state.keys,z=node('div','','zoom'),url=active().url
+ z.append(node('span','Zoom','grow'),iconBtn('min','Zoom out',()=>zoom(-1)),btn(Math.round((state.zoom[zoomKey(active())]||1)*100)+'%',()=>zoom(0),'now'),iconBtn('plus','Zoom in',()=>zoom(1)))
+ list(at,['plus','New tab',actions.New,k.New],['box','New container tab',newContainer],['mask','New private window',actions.Private,k.Private],['undo','Reopen closed tab',reopen,k.Reopen],['folder','Open file',actions.Open,k.Open],'-',url&&z,url&&'-',
  ['split',secondary?'Close split view':'Split view',split,k.Split],['peek','Preview a page',actions.Glance,k.Glance],['pip','Picture in picture',()=>{if(living.has(state.active))nav('pip')}],['side',state.layout==='compact'?'Show sidebar':'Hide sidebar',actions.Compact,k.Compact],'-',
- ['star','Bookmarks',()=>library('bookmarks')],['clock','History',actions.History,k.History],['save','Downloads',actions.Downloads,k.Downloads],'-',['gear','Settings',settings])
+ ['star','Bookmarks',()=>library('bookmarks')],['clock','History',actions.History,k.History],['save','Downloads',actions.Downloads,k.Downloads],'-',url&&['code','Developer tools',()=>nav('tools')],['gear','Settings',settings])
 }
+const sendPrefs=()=>send('prefs',{smartscreen:state.smartscreen,passwords:state.passwords})
 const sendKeys=()=>send('keys',{keys:[...Object.values(state.keys),...fixed]})
-for(const [id,art] of Object.entries({toggle:'side',back:'back',forward:'forward',split:'split',menu:'menu',min:'min',max:'max',close:'stop',library:'books',settings:'gear',shield:'shield',star:'star',dismiss:'stop'})){paint($(id),art);if($(id).title)$(id).setAttribute('aria-label',$(id).title)}
+for(const [id,art] of Object.entries({toggle:'side',back:'back',forward:'forward',split:'split',menu:'menu',loads:'save',min:'min',max:'max',close:'stop',library:'books',settings:'gear',shield:'shield',star:'star',dismiss:'stop'})){paint($(id),art);if($(id).title)$(id).setAttribute('aria-label',$(id).title)}
 $('new').append(icon('plus'),node('span','New tab','grow'))
 $('new').onclick=actions.New
 $('space').onclick=spaceMenu
@@ -619,7 +792,8 @@ $('menu').onclick=()=>{if(panel.hidden)menu();else hide()}
 $('toggle').onclick=()=>{if(state.layout==='horizontal'||innerWidth<820){reveal=!reveal;layout()}else actions.Compact()}
 $('star').onclick=bookmark
 $('split').onclick=split
-$('site').onclick=focusAddress
+$('site').onclick=siteInfo
+$('loads').onclick=actions.Downloads
 $('back').onclick=()=>nav('back');$('forward').onclick=()=>nav('forward')
 $('reload').onclick=()=>{const t=active();if(t.crashed)$('revive').onclick();else nav(t.loading?'stop':'reload')}
 $('revive').onclick=()=>{const t=active();drop(t.id);t.crashed=false;render()}
@@ -627,7 +801,7 @@ $('dismiss').onclick=()=>{dismiss();render()}
 $('keep').onclick=()=>{const t=peek;peek=null;state.tabs.push(t);select(t.id)}
 $('min').onclick=()=>send('minimize')
 $('max').onclick=()=>send('maximize')
-$('close').onclick=()=>{flush();send('exit')}
+$('close').onclick=()=>leave(()=>{flush();send('exit')})
 $('head').onmousedown=e=>{if(e.button||e.target.closest('button'))return;if(e.detail===2)send('maximize');else send('drag')}
 const peekSide=()=>{if(mode()==='compact'&&!reveal){reveal=true;layout()}}
 $('edge').onmouseenter=peekSide
@@ -722,7 +896,8 @@ window.receive=([type,i,value,flag,extra])=>{
  if(type==='init'){
  if(i)state={...state,...i,keys:{...defaults,...i.keys}}
  if(flag)state.extension=true
- send("consent",{enabled:!!state.extension})
+ for(const d of state.downloads){d.live=false;if(d.state==='active'||d.state==='paused')d.state='failed'}
+ sendPrefs();send("consent",{enabled:!!state.extension})
  for(const t of state.tabs)t.ubo=false
  privateMode=value
  next=Math.max(0,...state.tabs.map(t=>t.id))
@@ -746,19 +921,24 @@ window.receive=([type,i,value,flag,extra])=>{
  if(type==='profiles'){profiles=i;return}
  if(type==='key'){
   if(i==='F11'){full=!full;send('fullscreen',{on:full});layout();return}
+  if(/^(Shift\+)?\+$|^[-0]$/.test(i)){zoom(i==='-'?-1:i==='0'?0:1);return}
   if(/^\d$/.test(i)){const tabs=[...local().filter(t=>t.pin),...local().filter(t=>!t.pin)],t=i==='9'?tabs.at(-1):tabs[i-1];if(t)select(t.id);return}
   if(/Tab$/.test(i)){cycle(i==='Tab'?1:-1);return}
   const name=Object.keys(state.keys).find(k=>state.keys[k]===i);actions[name]?.();return
  }
  if(type==='error'){toast(i);return}
  if(type==='import'){
- let added=0
- for(const k of ['bookmarks','history']){
- const seen=new Set(state[k].map(b=>b[1]))
- for(const b of i[k])if(!seen.has(b[1])){state[k].push(b);seen.add(b[1]);added++}
+ merge(i);return
  }
- save();toast(added?`Imported ${added} new bookmarks and pages`:'Everything there was already imported');return
- }
+ if(type==='bookmarks'){merge({bookmarks:readBookmarks(i)});return}
+ if(type==='exported'){toast('Bookmarks exported');return}
+ if(type==='reset'){restartPages();return}
+ if(type==='imported'){toast(`Added ${i} passwords`+(value?`. ${value} were already saved`:'')+(flag?`. ${flag} entries are not for websites`:''),'View',logins);return}
+ if(type==='logins'){if(!panel.hidden&&panel.dataset.view==='logins')showLogins(i);return}
+ if(type==='secret'){copy(i,'Password copied');return}
+ if(type==='sites'){sites=i;showSites?.();return}
+ if(type==='transfer'){transfer(i);return}
+ if(type==='close'){leave(()=>{flush();send('exit')});return}
  const t=peek?.id===i?peek:state.tabs.find(t=>t.id===i)
  if(!t)return
  if(type==='page'){
@@ -776,9 +956,16 @@ window.receive=([type,i,value,flag,extra])=>{
    for(const o of local())if(host(o.url)===h)updateRow(o)
    save();return
   }
+  if('zoom' in value){
+   t.zoom=value.zoom
+   // Only the user's own Ctrl with wheel or pinch reports here, or a reset while loading.
+   if(t.loading)applyZoom(t);else if(Math.abs(t.zoom-(state.zoom[zoomKey(t)]||1))>.005)keepZoom(t,t.zoom)
+   return
+  }
   const {url,...rest}=value
   Object.assign(t,rest)
-  if(url&&/^https?:/i.test(url)&&t.url&&url!==t.url){t.url=url;if(!t.loading)visited(t);save()}
+  if(url&&/^(https?|file):/i.test(url)&&t.url&&url!==t.url){t.url=url;if(!t.loading)visited(t);save()}
+  applyZoom(t)
   updateRow(t);if(t===active())toolbar()
   return
  }
@@ -798,9 +985,8 @@ window.receive=([type,i,value,flag,extra])=>{
    return
  }
  if(type==='loaded'){
- if(/^https?:\/\//i.test(value)){t.url=value;if(t!==peek)visited(t)}
+ if(/^(https?|file):\/\//i.test(value)){t.url=value;if(t!==peek)visited(t)}
  }
- if(type==='download')toast(value==='Failed'?'Download failed':'Downloaded '+value.split(/[\\/]/).pop())
  render()
 }
 const autoCheck=()=>{if(!privateMode&&state.updates!==false&&!update.busy&&!update.version)checkUpdates()}

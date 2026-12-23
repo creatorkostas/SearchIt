@@ -7,6 +7,7 @@ mod block;
 mod import;
 mod mcp;
 mod native;
+mod passwords;
 mod update;
 use mcp::{Event as Cmd, Reply};
 use serde_json::{Value, json};
@@ -21,7 +22,7 @@ use tao::{
     dpi::{LogicalPosition, LogicalSize},
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
-    platform::windows::IconExtWindows,
+    platform::windows::{IconExtWindows, WindowExtWindows},
     window::{Fullscreen, Icon, ResizeDirection, Theme, Window, WindowBuilder},
 };
 use wry::{
@@ -31,6 +32,28 @@ use wry::{
 
 fn web_url(s: &str) -> bool {
     url::Url::parse(s).is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.has_host())
+}
+/// Pages the desktop window opens: web pages and files on this PC, not network shares.
+fn page_url(s: &str) -> bool {
+    web_url(s) || s.starts_with("file:///")
+}
+/// The page an argument names, either as an address or as a path to a file.
+fn address(arg: &str) -> Option<String> {
+    if page_url(arg) {
+        return Some(arg.to_owned());
+    }
+    let path = std::path::absolute(arg).ok().filter(|p| p.is_file())?;
+    let url = url::Url::from_file_path(path).ok()?.to_string();
+    page_url(&url).then_some(url)
+}
+/// The page to open at launch. Only the first argument may be a path, because
+/// later ones can be option values that happen to match a file.
+fn start_page() -> Option<String> {
+    let args = std::env::args().skip(1).collect::<Vec<_>>();
+    let first = usize::from(args.first().is_some_and(|a| a == "--open"));
+    args.get(first)
+        .and_then(|a| address(a))
+        .or_else(|| args.into_iter().find(|a| web_url(a)))
 }
 fn bounds(x: f64, y: f64, w: f64, h: f64) -> Rect {
     Rect {
@@ -57,6 +80,7 @@ fn safe_name(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 struct Tab {
+    id: u64,
     view: Rc<WebView>,
     log: native::Log,
     url: String,
@@ -101,8 +125,32 @@ struct Browser {
     popup: bool,
     ubo: bool,
     dark: Option<bool>,
+    smartscreen: bool,
+    passwords: bool,
+    /// Closed tabs that stay until their downloads finish.
+    parked: Vec<Tab>,
+    /// The page folder being opened ahead of time, until the first real page takes over.
+    warm: Option<(PathBuf, Rc<std::cell::RefCell<native::Warm>>)>,
 }
 impl Browser {
+    fn folder(&self, container: &str) -> PathBuf {
+        page_folder(&self.root, self.ubo, container)
+    }
+    /// The folder of a container named by the interface.
+    fn profile(&self, a: &Value) -> Result<PathBuf, String> {
+        let name = a["container"].as_str().filter(|s| safe_name(s));
+        Ok(self.folder(name.ok_or("Invalid container")?))
+    }
+    /// Closes every page so the runtime releases its files, then reopens them.
+    fn offline<T>(&mut self, work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+        if native::downloading(None) {
+            return Err("Wait until your downloads finish, then try again".into());
+        }
+        self.tabs.clear();
+        let result = work();
+        self.emit(json!(["reset"]));
+        result
+    }
     fn emit(&self, v: Value) {
         if let Some(b) = &self.bar {
             let _ = b.evaluate_script(&format!("window.receive?.({v})"));
@@ -124,10 +172,7 @@ impl Browser {
         if !safe_name(container) || self.tabs.contains_key(&id) {
             return Err("Invalid tab or container".into());
         }
-        let dir = self.root.join(format!(
-            "{}-{container}",
-            if self.ubo { "site" } else { "native" }
-        ));
+        let dir = self.folder(container);
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let mut context = WebContext::new(Some(dir.clone()));
         let p = self.proxy.clone();
@@ -139,6 +184,7 @@ impl Browser {
         let popup_policy = policy.clone();
         let downloads = self.download.clone();
         let agent = self.agent;
+        let files = !agent && policy.allow.is_empty() && !policy.readonly;
         let mut init = include_str!("privacy.js").to_owned();
         if policy.disabled.contains("animations") {
             init.push_str(";addEventListener('DOMContentLoaded',()=>{let s=document.createElement('style');s.textContent='*{animation:none!important;transition:none!important}';document.head.append(s)})");
@@ -157,6 +203,7 @@ impl Browser {
                 policy.permits(&s)
                     || s == "about:blank"
                     || (!agent && s.starts_with("chrome-extension://"))
+                    || (files && s.starts_with("file:///"))
             })
             .with_document_title_changed_handler(move |s| {
                 let _ = pt.send_event(Cmd::Title(id, s));
@@ -175,49 +222,66 @@ impl Browser {
                 }
                 NewWindowResponse::Deny
             })
-            .with_download_started_handler(move |_, path| {
-                if !agent {
-                    return true;
-                }
-                let Some(root) = &downloads else { return false };
-                let Some(name) = path.file_name() else {
-                    return false;
-                };
-                *path = root.join(format!(
-                    "{}-{}",
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .as_nanos(),
-                    name.to_string_lossy()
-                ));
-                true
-            })
-            .with_download_completed_handler(move |_, path, ok| {
-                let _ = pd.send_event(Cmd::Download(
-                    id,
-                    if ok {
-                        path.unwrap_or_default().display().to_string()
-                    } else {
-                        "Failed".into()
-                    },
-                ));
-            })
             .with_on_page_load_handler(move |state, s| {
                 if !agent && matches!(state, PageLoadEvent::Finished) && s != "about:blank" {
                     let _ = p.send_event(Cmd::Loaded(id, None, s));
                 }
             });
+        let builder = if agent {
+            builder
+                .with_download_started_handler(move |_, path| {
+                    let Some(root) = &downloads else { return false };
+                    let Some(name) = path.file_name() else {
+                        return false;
+                    };
+                    *path = root.join(format!(
+                        "{}-{}",
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_nanos(),
+                        name.to_string_lossy()
+                    ));
+                    true
+                })
+                .with_download_completed_handler(move |_, path, ok| {
+                    let _ = pd.send_event(Cmd::Download(
+                        id,
+                        if ok {
+                            path.unwrap_or_default().display().to_string()
+                        } else {
+                            "Failed".into()
+                        },
+                    ));
+                })
+        } else {
+            builder
+                .with_devtools(true)
+                .with_hotkeys_zoom(true)
+                .with_additional_browser_args(PAGE_ARGS)
+        };
         let builder = if self.private {
             builder.with_profile_name(format!("Private{}", std::process::id()))
         } else {
             builder
+        };
+        // The warm page may only close once the real one keeps its process alive.
+        let warm = self.warm.take();
+        let builder = match warm
+            .as_ref()
+            .and_then(|(path, w)| (*path == dir).then(|| w.borrow().environment.clone())?)
+        {
+            Some(env) => builder.with_environment(env),
+            None => builder,
         };
         let view = Rc::new(
             builder
                 .build_as_child(&self.window)
                 .map_err(|e| e.to_string())?,
         );
+        if let Some((_, w)) = warm {
+            w.borrow_mut().close();
+        }
         native::low_memory(&view);
         native::color_scheme(&view, self.dark);
         if std::env::args().any(|a| a == "--light-pages") {
@@ -237,6 +301,9 @@ impl Browser {
         } else {
             native::keys(&view, self.proxy.clone()).map_err(|e| e.to_string())?;
             native::watch_page(&view, id, self.proxy.clone()).map_err(|e| e.to_string())?;
+            native::watch_downloads(&view, id, self.proxy.clone()).map_err(|e| e.to_string())?;
+            native::protect(&view, self.smartscreen, self.passwords && !self.private)
+                .map_err(|e| e.to_string())?;
         }
         let proxy = self.proxy.clone();
         // WebView2 installs extensions per profile. Re-registering the package
@@ -264,6 +331,7 @@ impl Browser {
         self.tabs.insert(
             id,
             Tab {
+                id,
                 view,
                 log,
                 url: String::new(),
@@ -280,6 +348,36 @@ impl Browser {
                 prepared: false,
             },
         );
+        Ok(())
+    }
+    /// Finishes what the interface asked for once a file is chosen.
+    fn picked(&mut self, a: &Value, path: &std::path::Path) -> Result<(), String> {
+        let text = || {
+            let bytes = fs::read(path).map_err(|e| e.to_string())?;
+            String::from_utf8(bytes).map_err(|_| "This file is not UTF-8 text".to_owned())
+        };
+        match a["what"].as_str().unwrap_or("") {
+            "page" => {
+                let url = address(&path.to_string_lossy()).ok_or("Cannot open this file")?;
+                self.emit(json!(["launch", url]));
+            }
+            "bookmarks" => self.emit(json!(["bookmarks", text()?])),
+            "passwords" => {
+                let (logins, skipped) = passwords::parse(&text()?)?;
+                let (dir, total) = (self.profile(a)?, logins.len());
+                let added = self.offline(|| passwords::add(&dir, &logins))?;
+                self.emit(json!(["imported", added, total - added, skipped]));
+            }
+            _ => {
+                // The save dialog adds no extension by itself.
+                let mut path = path.to_owned();
+                if path.extension().is_none() {
+                    path.set_extension("html");
+                }
+                fs::write(path, a["html"].as_str().unwrap_or("")).map_err(|e| e.to_string())?;
+                self.emit(json!(["exported"]));
+            }
+        }
         Ok(())
     }
     fn ui(&mut self, s: &str) -> Result<(), String> {
@@ -303,8 +401,7 @@ impl Browser {
                     }
                     state.flatten()
                 };
-                let url = std::env::args().skip(1).find(|a| web_url(a));
-                self.emit(json!(["init", saved, self.private, self.ubo, url]));
+                self.emit(json!(["init", saved, self.private, self.ubo, start_page()]));
                 self.window
                     .set_visible(!std::env::args().any(|a| a == "--test-ui"));
             }
@@ -350,7 +447,63 @@ impl Browser {
                 "about",
                 {"version":env!("CARGO_PKG_VERSION"),"default":native::is_default_browser()}
             ])),
-            "default" => native::choose_default_browser().map_err(|e| e.to_string())?,
+            "default" => {
+                native::register().map_err(|e| e.to_string())?;
+                native::launch("ms-settings:defaultapps?registeredAppUser=SearchIt")?;
+            }
+            "prefs" => {
+                self.smartscreen = a["smartscreen"] != false;
+                self.passwords = a["passwords"] != false;
+                for t in self.tabs.values() {
+                    native::protect(&t.view, self.smartscreen, self.passwords && !self.private)
+                        .map_err(|e| e.to_string())?;
+                }
+            }
+            "pick" => {
+                let (filter, name) = match a["what"].as_str().unwrap_or("") {
+                    "page" => (
+                        "Web pages, PDFs and pictures|*.html;*.htm;*.xhtml;*.mhtml;*.pdf;*.svg;*.png;*.jpg;*.jpeg;*.gif;*.webp;*.avif;*.txt;*.json;*.xml;*.mp4;*.webm;*.mp3|All files|*.*",
+                        None,
+                    ),
+                    "bookmarks" => ("Bookmark files|*.html;*.htm", None),
+                    "passwords" => ("Password exports|*.csv", None),
+                    _ => ("Bookmark file|*.html", Some("SearchIt bookmarks.html")),
+                };
+                let proxy = self.proxy.clone();
+                #[cfg(debug_assertions)]
+                if let Some(path) = a["test"].as_str().map(PathBuf::from) {
+                    let _ = proxy.send_event(Cmd::Picked(a, path));
+                    return Ok(());
+                }
+                native::pick(self.window.hwnd(), filter, name, move |path| {
+                    let _ = proxy.send_event(Cmd::Picked(a, path));
+                });
+            }
+            "logins" => {
+                let rows = passwords::list(&self.profile(&a)?)?;
+                self.emit(json!(["logins", rows]));
+            }
+            "reveal" => {
+                let secret = passwords::reveal(&self.profile(&a)?, a["row"].as_i64().unwrap_or(0))?;
+                self.emit(json!(["secret", secret]));
+            }
+            "forget" => {
+                let (dir, row) = (self.profile(&a)?, a["row"].as_i64().unwrap_or(0));
+                self.offline(|| passwords::forget(&dir, row))?;
+            }
+            "transfer" => native::steer_download(id, a["act"].as_str().unwrap_or(""))
+                .map_err(|e| e.to_string())?,
+            "file" => {
+                let path = a["path"].as_str().unwrap_or("");
+                if !std::path::Path::new(path).exists() {
+                    return Err("This file was moved or deleted".into());
+                }
+                if a["show"] == true {
+                    native::reveal(path)?;
+                } else {
+                    native::launch(path)?;
+                }
+            }
             "check" | "update" => {
                 let work = if op == "check" {
                     update::check
@@ -418,14 +571,14 @@ impl Browser {
                         self.create(
                             i,
                             r["container"].as_str().unwrap_or("default"),
-                            if web_url(url) { url } else { "" },
+                            if page_url(url) { url } else { "" },
                         )?;
                     }
                     let t = self.tabs.get_mut(&i).ok_or("Missing tab")?;
                     if t.prepared {
                         let url = r["url"]
                             .as_str()
-                            .filter(|s| web_url(s))
+                            .filter(|s| page_url(s))
                             .ok_or("Invalid URL")?;
                         t.navigate(url)?;
                         t.prepared = false;
@@ -449,7 +602,13 @@ impl Browser {
                 }
             }
             "drop" => {
-                self.tabs.remove(&id);
+                if let Some(t) = self.tabs.remove(&id)
+                    && native::downloading(Some(id))
+                {
+                    let _ = t.view.set_visible(false);
+                    let _ = t.view.load_url("about:blank");
+                    self.parked.push(t);
+                }
             }
             "focus" => {
                 if let Some(b) = &self.bar {
@@ -461,7 +620,7 @@ impl Browser {
                     match op {
                         "open" => {
                             let url = a["url"].as_str().unwrap_or("");
-                            if web_url(url) {
+                            if page_url(url) {
                                 t.navigate(url)?;
                             }
                         }
@@ -479,7 +638,25 @@ impl Browser {
                             })
                             .map_err(|e| e.to_string())?;
                         }
-                        "downloads" => native::downloads(&t.view).map_err(|e| e.to_string())?,
+                        "zoom" => {
+                            let factor = a["factor"].as_f64().unwrap_or(1.).clamp(0.25, 5.);
+                            t.view.zoom(factor).map_err(|e| e.to_string())?;
+                        }
+                        "tools" => native::dev_tools(&t.view).map_err(|e| e.to_string())?,
+                        "sites" => {
+                            native::sites(&t.view, self.proxy.clone()).map_err(|e| e.to_string())?
+                        }
+                        "permit" => {
+                            let (view, proxy) = (t.view.clone(), self.proxy.clone());
+                            native::permit(
+                                &t.view,
+                                a["kind"].as_i64().unwrap_or(0) as i32,
+                                a["origin"].as_str().unwrap_or(""),
+                                a["state"].as_i64().unwrap_or(0) as i32,
+                                move || drop(native::sites(&view, proxy)),
+                            )
+                            .map_err(|e| e.to_string())?;
+                        }
                         "ubo" => {
                             let ext = t.extension.as_deref().filter(|s| !s.is_empty()).ok_or(
                                 "uBlock Origin unavailable. Run scripts/get-ubo.ps1 and restart.",
@@ -499,7 +676,22 @@ impl Browser {
         Ok(())
     }
 }
+// wry's defaults switch SmartScreen off and let sites play sound at once.
+const PAGE_ARGS: &str =
+    "--disable-features=msWebOOUI,msPdfOOUI --autoplay-policy=document-user-activation-required";
+fn page_folder(root: &std::path::Path, ubo: bool, container: &str) -> PathBuf {
+    root.join(format!(
+        "{}-{container}",
+        if ubo { "site" } else { "native" }
+    ))
+}
 fn main() {
+    // The installer calls these to list SearchIt among the browsers and to remove it.
+    match std::env::args().nth(1).as_deref() {
+        Some("--register") => std::process::exit(native::register().is_err().into()),
+        Some("--unregister") => return native::unregister(),
+        _ => native::announce(),
+    }
     if let Err(e) = run() {
         eprintln!("SearchIt: {e}");
         if !std::env::args().any(|a| a == "--mcp") {
@@ -593,7 +785,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Two windows on one profile would overwrite each other's session.
     if !agent && !private {
         let name = format!("SearchIt-{}", profile.as_deref().unwrap_or("default"));
-        if let Some(url) = args.iter().find(|a| web_url(a)) {
+        if let Some(url) = start_page() {
             fs::write(root.join(format!("open-{}.txt", std::process::id())), url)?;
         }
         let proxy = events.create_proxy();
@@ -628,6 +820,26 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Err("Empty host allowlist".into());
     }
     let proxy = events.create_proxy();
+    let warm = if agent || private || test_port.is_some() {
+        None
+    } else {
+        // The page the interface will ask for first. A wrong guess only costs the head start.
+        let saved = fs::read(root.join("session.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .unwrap_or_default();
+        let ubo = flag("--ubo") || saved["extension"] == true;
+        let container = saved["tabs"]
+            .as_array()
+            .and_then(|tabs| tabs.iter().find(|t| t["id"] == saved["active"]))
+            .and_then(|t| t["container"].as_str())
+            .filter(|s| safe_name(s))
+            .unwrap_or("default");
+        let dir = page_folder(&root, ubo, container);
+        native::warm(window.hwnd(), &dir, PAGE_ARGS, ubo)
+            .ok()
+            .map(|w| (dir, w))
+    };
     let bar = if agent {
         None
     } else {
@@ -693,6 +905,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         popup: !agent || flag("--popups"),
         ubo: flag("--ubo") || test_port.is_some(),
         dark: None,
+        smartscreen: true,
+        passwords: true,
+        parked: vec![],
+        warm,
     };
     let mut session = agent::Agent {
         active: 1,
@@ -768,6 +984,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         *flow = wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil);
         match event {
+            // The interface asks before a close would stop a download.
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } if app.bar.is_some() && native::downloading(None) => app.emit(json!(["close"])),
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
@@ -841,12 +1062,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 Cmd::Key(k) => app.emit(json!(["key", k])),
                 Cmd::WarmExtension(i, ext) => {
-                    if let Some(t) = app.tabs.get_mut(&i) {
+                    if let Some(t) = app.tabs.get_mut(&i).filter(|t| t.extension.is_none()) {
                         let blank = format!("chrome-extension://{ext}/blank.html");
                         if t.view.load_url(&blank).is_ok() {
                             t.booting = Some(ext.clone());
-                            let deadline = Instant::now() + Duration::from_secs(10);
-                            t.boot_deadline = Some(deadline);
+                            let deadline = *t
+                                .boot_deadline
+                                .get_or_insert(Instant::now() + Duration::from_secs(10));
                             *flow =
                                 ControlFlow::WaitUntil(wake.map_or(deadline, |t| t.min(deadline)));
                         } else {
@@ -896,8 +1118,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         if let Some(ext) = t.booting.clone() {
                             if url == format!("chrome-extension://{ext}/blank.html") {
                                 let p = app.proxy.clone();
-                                let _ = native::wait_for_filters(&t.view, move || {
-                                    let _ = p.send_event(Cmd::Extension(i, ext));
+                                let _ = native::wait_for_filters(&t.view, move |ready| {
+                                    // Until the deadline, a page that lost uBO is opened again.
+                                    let _ = p.send_event(if ready {
+                                        Cmd::Extension(i, ext)
+                                    } else {
+                                        Cmd::WarmExtension(i, ext)
+                                    });
                                 });
                             }
                             return;
@@ -940,6 +1167,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 Cmd::Update(v) => app.emit(json!(["update", v])),
+                Cmd::Transfer(v) => {
+                    app.parked.retain(|t| native::downloading(Some(t.id)));
+                    app.emit(json!(["transfer", v]));
+                }
+                Cmd::Sites(v) => app.emit(json!(["sites", v])),
+                Cmd::Picked(a, path) => {
+                    if let Err(e) = app.picked(&a, &path) {
+                        app.emit(json!(["error", e]));
+                    }
+                }
                 Cmd::Launch => {
                     for entry in fs::read_dir(&app.root).into_iter().flatten().flatten() {
                         let name = entry.file_name();
@@ -947,7 +1184,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         if name.starts_with("open-") && name.ends_with(".txt") {
                             let url = fs::read_to_string(entry.path()).unwrap_or_default();
                             let _ = fs::remove_file(entry.path());
-                            if web_url(&url) {
+                            if page_url(&url) {
                                 app.emit(json!(["launch", url]));
                             }
                         }

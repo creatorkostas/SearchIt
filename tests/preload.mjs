@@ -24,12 +24,15 @@ async function run(args,folder){
  const child=spawn(exe,args,{stdio:'ignore',env:{...process.env,WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:'--remote-debugging-port=0'}})
  const exited=once(child,'exit')
  try{
-  let page
-  for(let i=0;i<100&&!page;i++){
+  // The page that warms the browser process closes again, so take one that stays for a second.
+  let page,found,same=0
+  for(let i=0;i<150&&!page;i++){
    await delay(100)
    try{
     const port=readFileSync(join(root,'native-default/EBWebView/DevToolsActivePort'),'utf8').split('\n')[0]
-    page=(await(await fetch(`http://127.0.0.1:${port}/json`)).json()).find(t=>t.type==='page')
+    const now=(await(await fetch(`http://127.0.0.1:${port}/json`)).json()).find(t=>t.type==='page')
+    same=now&&now.id===found?same+1:0;found=now?.id
+    if(same>=10)page=now
    }catch{}
   }
   assert(page,'site view not found')
