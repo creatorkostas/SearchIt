@@ -8,7 +8,7 @@ const rounds=Number(process.argv[2]||5)
 const exe=process.argv[3]||'target/release/yt-desktop.exe'
 const stamp=Date.now()
 const profile=ubo=>`PerfReturn${stamp}${ubo?'On':'Off'}`
-const args=ubo=>['--profile',profile(ubo),...(ubo?['--ubo']:[])]
+const args=ubo=>['--profile',profile(ubo),ubo?'--ubo':'--no-ubo']
 async function visit(ubo){
  rmSync(join(process.env.LOCALAPPDATA,'SearchIt','Desktop-'+profile(ubo),'session.json'),{force:true})
  const child=spawn(exe,['--desktop-youtube',...args(ubo)],{stdio:['ignore','pipe','inherit']})

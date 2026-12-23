@@ -11,7 +11,7 @@ for(let round=0;round<rounds;round++){
   const mode=(i+round)%4,ubo=Boolean(mode&1),light=Boolean(mode&2)
   if(tuned&&!ubo)continue
   if(results.some(s=>s.round===round&&s.ubo===ubo&&s.light===light))continue
-  const child=spawn(exe,['--desktop-youtube',...(ubo?['--ubo']:[]),...(light?['--light-pages']:[])],{stdio:['ignore','pipe','inherit']})
+  const child=spawn(exe,['--desktop-youtube',ubo?'--ubo':'--no-ubo',...(light?['--light-pages']:[])],{stdio:['ignore','pipe','inherit']})
   let out=''
   child.stdout.on('data',s=>out+=s)
   const timer=setTimeout(()=>child.kill(),75000)

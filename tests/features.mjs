@@ -1,7 +1,7 @@
 // Checks downloads, zoom, permissions, passwords, local files, bookmark folders and uBlock Origin in the desktop window.
-import {createServer} from 'node:http';import {once} from 'node:events';import {mkdtempSync,readFileSync,rmSync,writeFileSync,existsSync} from 'node:fs'
+import {createServer} from 'node:http';import {once} from 'node:events';import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync,existsSync} from 'node:fs'
 import {tmpdir} from 'node:os';import {join} from 'node:path';import {pathToFileURL} from 'node:url';import {setTimeout as delay} from 'node:timers/promises'
-import {start} from './ui.mjs'
+import {start,profileRoot} from './ui.mjs'
 const exe=process.argv[2]||'target/debug/searchit.exe',hits=[],names=[]
 const server=createServer((q,r)=>{
  hits.push(q.url)
@@ -20,7 +20,7 @@ let failed=false
 const ok=(n,v,extra='')=>{if(!v){failed=true;console.error('FAIL',n,extra)}}
 const until=async(name,f,n=80)=>{for(let i=0;i<n;i++){if(await f())return true;await delay(100)}ok(name,false);return false}
 async function main(){
- const a=await start(exe,'featureTest',{args:[file]}),j=x=>a.shell.js(x)
+ const a=await start(exe,'featureTest',{args:[file,'--no-ubo']}),j=x=>a.shell.js(x)
  try{
   await until('file argument',()=>j(`active().title==='Local page'&&isFile(active().url)`))
   ok('path in address bar',await j(`urlFor(${JSON.stringify(file)})`)===pathToFileURL(file).href,await j(`urlFor(${JSON.stringify(file)})`))
@@ -84,8 +84,14 @@ async function main(){
   await j('flush()');await delay(400)
  }finally{await a.stop()}
 }
+// A profile from before uBlock was the default keeps its sign-ins, so it stays off there.
+async function older(){
+ const root=profileRoot('featureOlder');rmSync(root,{recursive:true,force:true});mkdirSync(root,{recursive:true});writeFileSync(join(root,'session.json'),'{"tabs":[]}')
+ const a=await start(exe,'featureOlder',{keep:true})
+ try{ok('older profile stays off',await a.shell.js('state.extension')===false)}finally{await a.stop()}
+}
 async function ubo(){
- const a=await start(exe,'featureUbo',{args:['--ubo']}),j=x=>a.shell.js(x)
+ const a=await start(exe,'featureUbo'),j=x=>a.shell.js(x)
  try{
   await j(`open('${u}first')`);await until('uBlock page',()=>j(`active().title==='/first'&&active().ubo`),200)
   await j(`nav('ubo')`);await delay(1500)
@@ -97,7 +103,7 @@ async function ubo(){
   await until('uBlock filters',async()=>{hits.length=0;await j(`open('${u}ubo')`);await delay(900);return hits.includes('/normal.jpg')&&!hits.includes('/only-ubo.jpg')&&await page.js(`window.probe===true&&getComputedStyle(document.querySelector('.zap')).display==='none'`)},20)
  }finally{await a.stop()}
 }
-try{await main();await ubo()}catch(e){failed=true;console.error(e)}
+try{await main();await older();await ubo()}catch(e){failed=true;console.error(e)}
 server.close();server.closeAllConnections();rmSync(dir,{recursive:true,force:true})
 const home=join(process.env.USERPROFILE,'Downloads');for(const n of names)for(const f of [n,n+'.crdownload'])rmSync(join(home,f),{force:true})
 if(failed)process.exit(1)

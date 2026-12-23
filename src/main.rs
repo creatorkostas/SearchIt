@@ -854,15 +854,22 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Err("Empty host allowlist".into());
     }
     let proxy = events.create_proxy();
+    let saved = fs::read(root.join("session.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+    // uBlock is on in new profiles. Older ones keep their mode, because each mode has its own
+    // sign-ins. In a private window it would hold up the first page for ten seconds.
+    let ubo = flag("--ubo")
+        || test_port.is_some()
+        || !agent
+            && !private
+            && !flag("--no-ubo")
+            && saved.as_ref().is_none_or(|s| s["extension"] == true);
     let warm = if agent || private || test_port.is_some() {
         None
     } else {
         // The page the interface will ask for first. A wrong guess only costs the head start.
-        let saved = fs::read(root.join("session.json"))
-            .ok()
-            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-            .unwrap_or_default();
-        let ubo = flag("--ubo") || saved["extension"] == true;
+        let saved = saved.unwrap_or_default();
         let container = saved["tabs"]
             .as_array()
             .and_then(|tabs| tabs.iter().find(|t| t["id"] == saved["active"]))
@@ -937,7 +944,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         agent,
         download,
         popup: !agent || flag("--popups"),
-        ubo: flag("--ubo") || test_port.is_some(),
+        ubo,
         dark: None,
         smartscreen: true,
         passwords: true,

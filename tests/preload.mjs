@@ -21,7 +21,7 @@ async function run(args,folder){
  seen.length=0
  const root=join(process.env.LOCALAPPDATA,'SearchIt',folder)
  rmSync(root,{recursive:true,force:true})
- const child=spawn(exe,args,{stdio:'ignore',env:{...process.env,WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:'--remote-debugging-port=0'}})
+ const child=spawn(exe,['--no-ubo',...args],{stdio:'ignore',env:{...process.env,WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:'--remote-debugging-port=0'}})
  const exited=once(child,'exit')
  try{
   // The page that warms the browser process closes again, so take one that stays for a second.

@@ -895,7 +895,7 @@ function visited(t){
 window.receive=([type,i,value,flag,extra])=>{
  if(type==='init'){
  if(i)state={...state,...i,keys:{...defaults,...i.keys}}
- if(flag)state.extension=true
+ state.extension=flag
  for(const d of state.downloads){d.live=false;if(d.state==='active'||d.state==='paused')d.state='failed'}
  sendPrefs();send("consent",{enabled:!!state.extension})
  for(const t of state.tabs)t.ubo=false

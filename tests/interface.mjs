@@ -6,8 +6,9 @@ const exe=process.argv[2]||'target/debug/searchit.exe'
 const srv=createServer((q,r)=>{r.setHeader('content-type','text/html');r.end(`<title>${q.url}</title><style>:root{color-scheme:light dark}</style><h1 id=h>${q.url}</h1><button onclick="document.documentElement.requestFullscreen()" style="position:absolute;left:0;top:100px;width:200px;height:60px">full</button><button onclick="window.w=open('/pop','x','width=400,height=300')" style="position:absolute;left:0;top:200px;width:200px;height:60px">pop</button>`)}).listen(0)
 const u='http://127.0.0.1:'+srv.address().port
 let failed=false
-const a=await start(exe,'uiTest'),j=x=>a.shell.js(x),c=a.shell.cdp
+const a=await start(exe,'uiTest',{args:['--no-ubo']}),j=x=>a.shell.js(x),c=a.shell.cdp
 const ok=(n,v)=>{if(!v){failed=true;console.error('FAIL',n)}}
+const until=async(n,x)=>{for(let i=0;i<80;i++){if(await j(x))return;await delay(100)}ok(n,false)}
 const key=async(k,code,vk,mod=0)=>{await c('Input.dispatchKeyEvent',{type:'rawKeyDown',key:k,code,windowsVirtualKeyCode:vk,modifiers:mod});await c('Input.dispatchKeyEvent',{type:'keyUp',key:k,code,windowsVirtualKeyCode:vk,modifiers:mod})}
 const click=async(x,y,p=c,o={})=>{for(const type of ['mouseMoved','mousePressed','mouseReleased'])await p('Input.dispatchMouseEvent',{type,x,y,button:type==='mouseMoved'?'none':'left',clickCount:1,...o});await delay(250)}
 const at=async(sel,...m)=>{const [x,y]=await j(`(()=>{const r=document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`);await click(x,y)}
@@ -27,8 +28,8 @@ const live=await a.connect('native-default',t=>t.url.endsWith('/one'))
 await click(50,130,live.cdp,{});await delay(1200);ok('video fullscreen',await j(`full`));await live.js('document.exitFullscreen()');await delay(700);ok('fullscreen exit',await j(`!full`))
 await click(50,230,live.cdp);await delay(1500);ok('popup keeps opener',await live.js(`!!window.w&&!window.w.closed`))
 await live.js('window.w&&w.close()')
-await live.cdp('Page.navigate',{url:'chrome://crash'}).catch(()=>{});live.cdp('Page.crash');await delay(1500);ok('crash shown',await j(`!!active().crashed&&!$('crash').hidden`));
-await at('#revive');await delay(1500);ok('revived',await j(`!active().crashed&&active().title.startsWith('/')`))
+await live.cdp('Page.navigate',{url:'chrome://crash'}).catch(()=>{});live.cdp('Page.crash');await until('crash shown',`!!active().crashed&&!$('crash').hidden`)
+await at('#revive');await until('revived',`!active().crashed&&!active().loading&&living.has(state.active)&&active().title.startsWith('/')`)
 await j(`state.theme='auto';space('Work');state.layout='compact';render()`);await delay(500)
 await j(`open('${u}/three')`);await delay(900)
 await c('Input.dispatchMouseEvent',{type:'mouseMoved',x:3,y:300});await delay(300);ok('sidebar reveals',await j(`!$('side').hidden`));
