@@ -138,6 +138,8 @@ h2{font-size:17px;font-weight:600;margin:0}p{margin:0;line-height:1.5;text-wrap:
 .logged{gap:10px;padding:7px 8px}#insecure p{margin-bottom:10px}body:has(#panel[data-view=welcome]:not([hidden])) #pill{visibility:hidden}
 .zoom{display:flex;align-items:center;padding:0 0 0 10px}.zoom button{width:34px;justify-content:center;padding:7px 0}.zoom .now{width:56px}
 .bin .url{max-width:45%}
+.step{display:flex;align-items:center;gap:6px;padding:7px 0;border-top:1px solid var(--line)}.step>.dim{width:20px;text-align:right;flex:none}.step .fields{flex:1;display:flex;align-items:center;gap:6px;min-width:0}.step .fields>.field{flex:1}.step select.kind{width:158px;flex:none}.step input[type=number]{flex:0 0 64px!important}
+.step .icon{padding:6px;flex:none}.step label{display:flex;align-items:center;gap:5px;color:var(--dim);font-size:12px;white-space:nowrap}.step input[type=checkbox]{accent-color:var(--accent);margin:0}
 .empty{padding:36px 0;text-align:center;color:var(--dim)}
 #toast{display:flex;align-items:center;gap:10px;padding:6px 8px 6px 14px;min-height:42px;max-width:460px}
 #toast.plain{padding-right:14px}
@@ -779,7 +781,7 @@ function commands(){
  return [...Object.keys(arts).map(k=>[arts[k],labels[k],actions[k],'Ctrl+'+state.keys[k]]),
  ['gear','Settings',settings],['star','Bookmarks',()=>library('bookmarks')],['archive','Archived tabs',()=>library('archive')],['copy','Saved passwords',logins],['lock','Site permissions',allSites],
  ['robot','Tasks',showTasks],['clock','Agent activity',showLog],['bin','Clear browsing data',clearSheet],['box','New container tab',newContainer],['plus','New workspace',newSpace],['group','Group this tab',()=>newGroup(active())],
- ...(url?[['search','Find in page',find,'Ctrl+F'],['print','Print',print,'Ctrl+P'],['reader','Reader mode',reader],['record','Record a task',record],['zap','Remove an element',zap],['pip','Picture in picture',()=>nav('pip')],['code','Developer tools',()=>nav('tools')],...(shown().length>1&&base().length<4?[['split','Add a page to the split',splitMenu]]:[]),['plus','Zoom in',()=>zoom(1)],['min','Zoom out',()=>zoom(-1)],...[1,1.25,1.5,2].map(n=>['play','Video speed '+n+'×',()=>rate(n)])]:[]),
+ ...(url?[['search','Find in page',find,'Ctrl+F'],['print','Print',print,'Ctrl+P'],['reader','Reader mode',reader],['record','Record a task',record],['plus','Build a task',()=>editTask()],['zap','Remove an element',zap],['pip','Picture in picture',()=>nav('pip')],['code','Developer tools',()=>nav('tools')],...(shown().length>1&&base().length<4?[['split','Add a page to the split',splitMenu]]:[]),['plus','Zoom in',()=>zoom(1)],['min','Zoom out',()=>zoom(-1)],...[1,1.25,1.5,2].map(n=>['play','Video speed '+n+'×',()=>rate(n)])]:[]),
  ...state.spaces.filter(s=>s!==state.space).map(s=>['side','Go to workspace '+s,()=>space(s)]),
  ...tasks.map(t=>['play','Run task '+t.name,()=>runTask(t.name)])]
 }
@@ -922,11 +924,11 @@ function agentBar(){
   e.dataset.kind='ask'
  }else if(recording){
   const n=recording.steps
-  e.replaceChildren(icon('record'),node('span',`Recording a task · ${n} step${n>1?'s':''}`,'grow'),btn('Cancel',cancelRecording,'soft'),btn('Save',saveRecording,'solid'))
+  e.replaceChildren(icon('record'),node('span',`Recording a task · ${n} step${n>1?'s':''}`,'grow'),btn('Add screenshot',()=>send('record-picture'),'soft'),btn('Cancel',cancelRecording,'soft'),btn('Save',saveRecording,'solid'))
   e.dataset.kind='record'
  }else if(t&&t===active()){
   const paused=t.agent==='paused'
-  e.replaceChildren(icon('robot'),node('span',paused?'Paused. The tab is yours.':t.note||'An agent is using this tab','grow'),btn(paused?'Continue':'Pause',()=>{t.agent=paused?'on':'paused';send('agent-pause',{on:!paused});agentBar()},'soft'),btn('Stop',()=>send('agent-stop'),'soft danger'))
+  e.replaceChildren(icon('robot'),node('span',paused?(t.ask?t.ask+' Press Continue when you are done.':'Paused. The tab is yours.'):t.note||'An agent is using this tab','grow'),btn(paused?'Continue':'Pause',()=>{t.agent=paused?'on':'paused';delete t.ask;send('agent-pause',{on:!paused});agentBar()},'soft'),btn('Stop',()=>send('agent-stop'),'soft danger'))
   e.dataset.kind='work'
  }else{if(!e.hidden){e.hidden=true;layout()}return}
  e.hidden=false;layout()
@@ -940,23 +942,98 @@ function agentEvent(v){
   state.tabs.push(made);living.add(id);send('agent-tab',{id})
   if(v.show)select(id)
  }
+ if('handover' in v&&t){t.agent='paused';t.ask=v.handover?.trim().replace(/([^.!?])$/,'$1.')||'Your turn.'}
  if(v.show&&t&&!v.tab)select(t.id)
- if(v.done){asked=null;for(const o of state.tabs)if(o.agent){delete o.agent;delete o.note;if(!o.url&&o!==active())closeTab(o.id)}}
+ if(v.done){asked=null;for(const o of state.tabs)if(o.agent){delete o.agent;delete o.note;delete o.ask;if(!o.url&&o!==active())closeTab(o.id)}}
  render()
 }
-function runTask(name){send('agent-run',{name})}
+// Blanks such as {{Date}} are asked for before each run.
+const blanks=steps=>[...new Set(steps.flatMap(s=>[s.url,s.name,s.text]).flatMap(t=>[...String(t??'').matchAll(/\{\{(.*?)\}\}/g)].map(m=>m[1].trim())))]
+function runTask(name){
+ const steps=tasks.find(t=>t.name===name)?.steps||[],need=blanks(steps),values={}
+ if(!need.length){send('agent-run',{name});return}
+ const hidden=new Set(blanks(steps.filter(s=>s.secret))),end=node('div','')
+ const go=()=>{hide();send('agent-run',{name,values})}
+ end.style.cssText='display:flex;justify-content:flex-end;gap:8px;padding-top:16px';end.append(btn('Cancel',hide,'soft'),btn('Run',go,'solid'))
+ const rows=need.map(k=>{
+  const e=field('',k,v=>values[k]=v);values[k]='';if(hidden.has(k)||/password|\bpin\b/i.test(k))e.type='password'
+  e.onkeydown=ev=>{if(ev.key==='Enter'&&!ev.isComposing)go()};return setting(k||'Value','',e)
+ })
+ sheet('Run “'+name+'”',...rows,end);panel.querySelector('.body input').focus()
+}
 function taskEvent(v){
  const t=state.tabs.find(t=>t.agent)
  if(v.step){if(t){t.note=`${v.name}: step ${v.step} of ${v.of}`;agentBar()}return}
- if(v.done)toast(`“${v.name}” finished`);else toast(`“${v.name}” stopped. ${v.error}`.slice(0,240))
+ if(v.saved){draft=null;showTasks();toast(`Saved “${v.name}”`,'Run now',()=>{hide();runTask(v.name)});return}
+ if(v.done&&v.files)toast(`“${v.name}” finished. Saved ${v.files} file${v.files>1?'s':''}`,'Show',()=>send('agent-files',{name:v.name}))
+ else if(v.done)toast(`“${v.name}” finished`);else toast(`“${v.name}” stopped. ${v.error}`.slice(0,240))
 }
 function showTasks(){send('agent-tasks');sheet('Tasks',node('div',''));panel.dataset.view='tasks';fillTasks()}
 function fillTasks(){
  if(panel.hidden||panel.dataset.view!=='tasks')return
  panel.querySelector('.body').replaceChildren(...tasks.map(t=>setting(t.name,[...new Set(t.steps.filter(s=>s.url).map(s=>host(s.url)))].join(', ')+`. ${t.steps.length} steps`,
-  btn('Run',()=>{hide();runTask(t.name)},'solid'),iconBtn('bin','Remove '+t.name,()=>send('agent-forget',{name:t.name}),'icon'))),
-  ...(tasks.length?[]:[node('p','No tasks yet. Record a job yourself, or tell an agent to save one it has done. It then runs here with one click.','empty')]),
-  btn('Record a task',()=>{hide();record()},'soft','record'))
+  btn('Run',()=>{hide();runTask(t.name)},'solid'),iconBtn('edit','Change '+t.name,()=>editTask(t),'icon'),iconBtn('bin','Remove '+t.name,()=>send('agent-forget',{name:t.name}),'icon'))),
+  ...(tasks.length?[]:[node('p','No tasks yet. Record a job, build one step by step, or tell an agent to save one it has done. It then runs here with one click.','empty')]),
+  ...(draft?[setting('Unsaved changes'+(draft.name?' to “'+draft.name+'”':''),'',btn('Discard',()=>{draft=null;fillTasks()},'soft'),btn('Continue',()=>taskEditor(),'solid'))]:[]),taskButtons())
+}
+function taskButtons(){
+ const e=node('div','');e.style.cssText='display:flex;gap:8px;padding-top:12px'
+ e.append(btn('Record a task',()=>{hide();record()},'soft','record'),btn('Build a task',()=>editTask(),'soft','plus'));return e
+}
+// Building a task by hand. The draft stays until it is saved or discarded.
+let draft=null
+const directions=[['down','Down'],['up','Up'],['top','To the top'],['bottom','To the bottom']]
+const control='Text on the button or link',stepKinds={
+ open:['Open a page',{url:'https://'}],click:['Click',{name:control}],fill:['Enter or choose',{name:'Name of the field',text:'Text or option'}],press:['Press a key',{text:'Enter, Tab, Control+a'}],
+ wait:['Wait for text',{text:'Text that appears within 15 seconds'}],pause:['Wait',{seconds:'seconds'}],scroll:['Scroll',{text:directions}],hover:['Point at',{name:control}],submit:['Send a form',{name:'Name of a field in it'}],
+ screenshot:['Take a screenshot',{full:[[false,'What is visible'],[true,'The whole page']]}],collect:['Save the page text',{}],handover:['Let me take over',{text:'What to do, such as Sign in'}],
+ repeat:['Repeat',{back:'steps above,',times:'more times'}],back:['Go back',{}],forward:['Go forward',{}],reload:['Reload the page',{}]}
+const stepStart={pause:{seconds:3},scroll:{text:'down'},repeat:{back:1,times:1},wait:{timeout:15000}}
+function field(value,label,fn){const e=node('input','','field');e.value=value;e.placeholder=label;e.setAttribute('aria-label',label);e.oninput=()=>fn(e.value);return e}
+function editTask(t){
+ const url=active().url||''
+ draft=t?{old:t.name,name:t.name,steps:structuredClone(t.steps)}:{old:'',name:'',steps:[{action:'open',url:/^https?:/i.test(url)?url:''}]}
+ taskEditor()
+}
+function stepRow(s,i){
+ const e=node('div','','step'),fields=node('div','','fields'),all=draft.steps,kind=node('select','','field kind'),move=(from,to)=>{all.splice(to,0,...all.splice(from,1));taskEditor()}
+ kind.append(...Object.entries(stepKinds).map(([k,[text]])=>new Option(text,k)));kind.value=s.action;kind.setAttribute('aria-label','Step '+(i+1))
+ kind.onchange=()=>{all[i]={action:kind.value,...stepStart[kind.value]};taskEditor(i)}
+ for(const [k,hint] of Object.entries(stepKinds[s.action]?.[1]||{})){
+  if(Array.isArray(hint)){
+   // Agents can also scroll to a control, which has a name instead of a direction.
+   const pick=node('select','','field');pick.append(...hint.map(([v,text])=>new Option(text,v)),...(s.name?[new Option('To “'+s.name+'”','')]:[]));pick.value=String(s[k]??(s.name?'':hint[0][0]));pick.setAttribute('aria-label',stepKinds[s.action][0])
+   pick.onchange=()=>{if(k==='full')s.full=pick.value==='true';else if(pick.value){s[k]=pick.value;delete s.name;delete s.nth}};fields.append(pick);continue
+  }
+  const count=typeof stepStart[s.action]?.[k]==='number',locked=s.secret&&k==='text'&&!s.text
+  const box=field(s[k]??'',locked?'Write {{Password}}':hint,v=>{
+   s[k]=count?+v:v
+   // Which of several equal names it was only holds for the recorded one.
+   if(k==='name'){delete s.nth;delete s.secret}
+  })
+  if(count){box.type='number';box.min=1;box.max=k==='seconds'?600:100;fields.append(box,node('span',hint,'dim'))}else fields.append(box)
+ }
+ if(/^(click|fill|hover|wait|press)$/.test(s.action)){
+  const l=node('label',''),c=node('input','');c.type='checkbox';c.checked=!!s.optional;c.onchange=()=>{if(c.checked)s.optional=true;else delete s.optional}
+  l.append(c,'Optional');l.title='Go on with the next step if this one is not possible, such as closing a banner that is not always there';fields.append(l)
+ }
+ const up=iconBtn('down','Move up',()=>move(i,i-1),'icon'),down=iconBtn('down','Move down',()=>move(i,i+1),'icon');up.querySelector('svg').style.rotate='180deg';up.disabled=i<1;down.disabled=i===all.length-1
+ e.append(node('span',i+1,'dim'),kind,fields,up,down,iconBtn('bin','Remove step '+(i+1),()=>{all.splice(i,1);taskEditor()},'icon'));return e
+}
+function taskEditor(focus){
+ const old=panel.dataset.view==='editor'?panel.querySelector('.body')?.scrollTop:0,end=node('div',''),name=field(draft.name,'Name of the task',v=>draft.name=v)
+ const help=node('p','Name controls by the text people see on the page. Write {{Date}} in any field to be asked for it at every run. Pictures and texts go to Pictures\\SearchIt.','dim')
+ name.maxLength=60;name.style.width='100%';help.style.padding='10px 0 12px'
+ end.style.cssText='display:flex;gap:8px;padding-top:14px;border-top:1px solid var(--line)'
+ end.append(btn('Add step',()=>{draft.steps.push({action:'click'});taskEditor(draft.steps.length-1)},'soft','plus'),node('span','','grow'),btn('Cancel',()=>{draft=null;showTasks()},'soft'),btn('Save',saveTask,'solid'))
+ sheet(draft.old?'Change task':'New task',name,help,...draft.steps.map(stepRow),end);panel.dataset.view='editor'
+ const body=panel.querySelector('.body');body.scrollTop=old||0
+ if(typeof focus==='number'){const e=body.querySelectorAll('.step')[focus];e.scrollIntoView({block:'nearest'});e.querySelector('select').focus()}else if(!draft.name)name.focus()
+}
+function saveTask(){
+ for(const s of draft.steps)if(s.action==='open'&&s.url?.trim()&&!/^(https?:|\{\{)/i.test(s.url.trim()))s.url='https://'+s.url.trim()
+ if(!draft.name.trim()){toast('Give the task a name');panel.querySelector('.body input').focus();return}
+ send('agent-edit',draft)
 }
 function protect(on){state.extension=on;state.site||=on;save();send('consent',{enabled:on});restartPages()}
 function blockFully(on){state.full=on;sendPrefs();save();restartPages();refreshLists()}

@@ -533,6 +533,11 @@ impl Browser {
                         Some(record::Recording::start(view, id, self.proxy.clone())?);
                 }
             }
+            "record-picture" => {
+                let steps = self.recording.as_mut().ok_or("Nothing is being recorded")?;
+                let steps = steps.picture();
+                self.emit(json!(["record", {"steps":steps}]));
+            }
             "record-save" => {
                 let made = self.recording.as_ref().ok_or("Nothing was recorded")?;
                 made.save(a["name"].as_str().unwrap_or(""))?;

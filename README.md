@@ -71,7 +71,8 @@ SearchIt uses Rust and the installed Microsoft Edge WebView2 Runtime. WebView2 u
 - Limits for agents: allowed sites, read-only mode, tab cap, upload and download folders
 - Fast mode without images, media and web fonts
 - Optional agent tab in your own window, with permission for each site, pause and stop
-- Tasks recorded by you or an agent, run with one click
+- Tasks you record, build step by step or let an agent save, run with one click
+- Task steps for screenshots, saving page text, waiting, repeating, asking you for values and handing over to you
 - List of what agents did in your window, where and when
 
 **Windows**
@@ -226,12 +227,30 @@ While the setting is on, SearchIt listens on a random port that only this PC can
 
 ### Tasks
 
-A task is a job that runs again with one click, from **Tasks** in the menu. There are two ways to make one:
+A task is a job that runs again with one click, from **Tasks** in the menu. There are three ways to make one:
 
-- **Record it yourself.** Open the page where the job starts, choose **Record a task** under **Tasks**, do the job and press **Save**. SearchIt records clicks, text you enter, Enter, and pages you open in that tab. It finds controls again by their name, and tells you when something has none. It cannot record hovering, dragging, choosing files or clicks inside frames from other sites, such as many payment forms.
+- **Record it yourself.** Open the page where the job starts, choose **Record a task** under **Tasks**, do the job and press **Save**. SearchIt records clicks, text you enter, Enter, and pages you open in that tab. It finds controls again by their name, and tells you when something has none. It cannot record hovering, dragging, choosing files or clicks inside frames from other sites, such as many payment forms. **Add screenshot** in the bar puts a picture of the page at that point.
+- **Build it.** Choose **Build a task** under **Tasks** and add steps. The pencil next to a task opens the same editor, also for recorded tasks and those of agents.
 - **Let an agent do it once**, then ask it to **save** the job.
 
-Tasks hold the text that was typed, in plain form in %LOCALAPPDATA%\SearchIt\tasks.json, but not text from password and card fields. A task stops at such a field, so record from a page where you are already signed in. Tasks run in the default container, in a tab you can watch, and ask before they use a site for the first time.
+| Step | What it does |
+|---|---|
+| Open a page | Every task starts with one. |
+| Click, Point at, Send a form | Finds the control by the text on it. Part of the text is enough if only one control has it. |
+| Enter or choose | Fills in a field, or picks an option of a list by its text. |
+| Press a key | Enter, Tab, Escape, arrows, or combinations such as Control+a. |
+| Wait, Wait for text | Up to 10 minutes, or until a text appears within 15 seconds. |
+| Scroll, Go back, Go forward, Reload | As you would do it. |
+| Take a screenshot | Saves what is visible or the whole page, up to 16,384 pixels long, as a PNG. |
+| Save the page text | Adds headings, paragraphs and lists of the page to one text file per run. Tables are left out. |
+| Repeat | Does the steps above it again, up to 100 times. |
+| Let me take over | Pauses with your note, such as signing in, until you press **Continue**. |
+
+Write **{{Date}}**, or any other name between double braces, in a field, an address or the name of a control. SearchIt asks for the value before each run and does not store it. **Optional** steps are skipped when they are not possible, such as closing a banner that only shows sometimes. Files go to **Pictures\SearchIt**, in a folder with the name of the task.
+
+An agent runs tasks with **run** and passes values as **{"action":"run","name":"Weekly menu","values":{"Dish":"Soup"}}**. Tasks that hand over to you only run in your window.
+
+Tasks hold the text that was typed, in plain form in %LOCALAPPDATA%\SearchIt\tasks.json, but not text from password and card fields. A task stops at such a field. Record from a page where you are already signed in, or change the step to **{{Password}}** to be asked, or let the task hand over to you. Do not type a password into the editor. Tasks run in the default container, in a tab you can watch, and ask before they use a site for the first time.
 
 These controls apply to SearchIt actions and intercepted requests. They are not a network sandbox. Site scripts, service workers, extension traffic, side effects from GET requests and runtime traffic require separate trust decisions.
 
@@ -261,11 +280,11 @@ Call **browse** with one action per request or a list of steps. Actions take a c
 | wait | Wait for text, with timeout in milliseconds capped at 15,000. |
 | batch | Supply 1–20 steps. Stops on error. Earlier steps stay applied. No nesting, screenshots or replay inside a batch. |
 | history, replay | List session action indexes or rerun one index. Up to 100 successful actions are retained in memory, including entered text. Replay can repeat side effects. |
-| save, run, tasks | Save the steps since the last open under name, or from a history index. Run repeats a saved task by name. Tasks lists the names. |
+| save, run, tasks | Save the steps since the last open under name, or from a history index. Run repeats a saved task by name, with values for its blanks. Tasks lists the names and blanks. |
 | tabs, new, switch, close | New accepts optional url. Switch and close take tab. Keep at least one open. |
 | show, hide | Show the selected page for human intervention. Hide resumes agent actions. |
 | network, console, downloads | Recent request URLs, response status and MIME type, console messages, exceptions or download results. No response bodies. |
-| screenshot | PNG of the viewport, or an element if ref is provided. Scale ranges from 0.1 to 2. |
+| screenshot | PNG of the viewport, an element if ref is provided, or the whole page with full set to true. Scale ranges from 0.1 to 2. |
 | upload | Supply file relative to the configured upload directory and a file input ref. |
 | timing | Current document host, title, HTTP status, DOMContentLoaded and load event times in milliseconds, resource count and extension registration state. A zero loadMs means the event has not finished. |
 | metrics | Current page JS heap, DOM counts, cumulative task and script time when available. |
@@ -281,6 +300,7 @@ cargo build --locked
 node tests/smoke.mjs
 node tests/agent.mjs
 node tests/tasks.mjs
+node tests/builder.mjs
 node tests/blocking.mjs
 node tests/adblock.mjs
 node tests/desktop.mjs

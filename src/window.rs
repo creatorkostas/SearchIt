@@ -214,6 +214,15 @@ impl Desk {
         }
         let tab = app.tabs.get(&self.session.active);
         match action.as_str() {
+            // A task lets the user do a part, until they press Continue.
+            "handover" => {
+                tab.ok_or("Use open first")?;
+                self.session.shown = true;
+                self.files(app);
+                app.emit(json!(["agent", {"show":true,"handover":a["text"]}]));
+                let _ = tx.send(Ok("ok".into()));
+                return Ok(());
+            }
             "tabs" | "new" | "switch" | "close" | "hide" | "upload" => {
                 return Err("You have one tab in the user's window. Use open".into());
             }
@@ -344,8 +353,20 @@ impl Desk {
                 crate::tasks::forget(a["name"].as_str().unwrap_or(""))?;
                 app.emit(json!(["tasks", crate::tasks::load()]));
             }
+            "agent-edit" => {
+                let name = a["name"].as_str().unwrap_or("").trim();
+                let steps = a["steps"].as_array().ok_or("Missing steps")?;
+                crate::tasks::edit(a["old"].as_str().unwrap_or(""), name, steps)?;
+                app.emit(json!(["tasks", crate::tasks::load()]));
+                app.emit(json!(["task", {"name":name,"saved":true}]));
+            }
+            "agent-files" => {
+                let folder = crate::tasks::folder(a["name"].as_str().unwrap_or(""))?;
+                native::launch(&folder.to_string_lossy())?;
+            }
             "agent-run" => {
                 let name = a["name"].as_str().unwrap_or("").to_owned();
+                let values = a["values"].clone();
                 let proxy = app.proxy.clone();
                 let seat = Seat::take(&proxy).ok_or("An agent or task is using the window")?;
                 self.show = true;
@@ -353,11 +374,12 @@ impl Desk {
                 std::thread::spawn(move || {
                     let _seat = seat;
                     let told = proxy.clone();
-                    let result = crate::tasks::run(&Link::Desk(proxy.clone()), &name, |i, n| {
+                    let link = Link::Desk(proxy.clone());
+                    let result = crate::tasks::run(&link, &name, &values, |i, n| {
                         let _ = told.send_event(Event::Task(json!({"name":name,"step":i,"of":n})));
                     });
                     let _ = proxy.send_event(Event::Task(match result {
-                        Ok(_) => json!({"name":name,"done":true}),
+                        Ok((_, files)) => json!({"name":name,"done":true,"files":files.len()}),
                         Err(e) => json!({"name":name,"error":e}),
                     }));
                 });

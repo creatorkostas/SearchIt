@@ -90,7 +90,7 @@ fn text(read: impl FnOnce(*mut PWSTR) -> windows_core::Result<()>) -> windows_co
     read(&mut raw)?;
     Ok(take_pwstr(raw))
 }
-fn decode(base64: &str) -> Vec<u8> {
+pub fn decode(base64: &str) -> Vec<u8> {
     let (mut out, mut bits, mut held) = (vec![], 0u32, 0);
     for b in base64.bytes() {
         let v = match b {

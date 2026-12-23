@@ -118,6 +118,12 @@
             ...Array.from(rows).filter(([id,r])=>before.get(id)!==r).map(([,r])=>'+'+r),
             ...(gone.length?['-'+gone.slice(0,20).join(' ')+(gone.length>20?` and ${gone.length-20} more`:'')]:[])].join('\n')
         }
+        // A picture without a control: what is visible, or the whole page.
+        case 'rect': if (a.ref==null) {
+          const d=document.documentElement
+          return JSON.stringify(a.full?{x:0,y:0,width:d.scrollWidth,height:d.scrollHeight}:{x:scrollX,y:scrollY,width:innerWidth,height:innerHeight})
+        }
+        break
         case 'settle':
           if (!state.watch) {
             state.last=performance.now()

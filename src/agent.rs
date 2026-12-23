@@ -105,7 +105,7 @@ fn choose(all: &[(usize, Value)], name: &str, nth: Option<u64>) -> Result<u64, S
     first[0].as_u64().ok_or("Run snapshot again".into())
 }
 /// Key name, code, Windows key code, typed text and modifiers for text such as Control+a.
-fn key(text: &str) -> Option<Value> {
+pub fn key(text: &str) -> Option<Value> {
     let mut modifiers = 0;
     let mut name = text;
     while let Some((m, rest)) = name
@@ -606,26 +606,20 @@ impl Agent {
             "screenshot" => {
                 let scale = a["scale"].as_f64().unwrap_or(1.).clamp(0.1, 2.);
                 let next = v.clone();
-                if a["ref"].is_u64() {
-                    evaluate(v, a, "rect", tx, move |s, tx| {
-                        let mut clip: Value = serde_json::from_str(&s).map_err(|_| "Bad bounds")?;
-                        for k in ["width", "height"] {
-                            clip[k] = json!(clip[k].as_f64().unwrap_or(1.).clamp(1., 4096.));
-                        }
-                        clip["scale"] = json!(scale);
-                        screenshot(&next, clip, tx)
-                    })
+                // Chromium draws at most 16,384 pixels in one direction.
+                let most = if a["full"] == true {
+                    16384. / scale.max(1.)
                 } else {
-                    let size = app
-                        .window
-                        .inner_size()
-                        .to_logical::<f64>(app.window.scale_factor());
-                    screenshot(
-                        v,
-                        json!({"x":0,"y":0,"width":size.width,"height":size.height,"scale":scale}),
-                        tx,
-                    )
-                }
+                    4096.
+                };
+                evaluate(v, a, "rect", tx, move |s, tx| {
+                    let mut clip: Value = serde_json::from_str(&s).map_err(|_| "Bad bounds")?;
+                    for k in ["width", "height"] {
+                        clip[k] = json!(clip[k].as_f64().unwrap_or(1.).clamp(1., most));
+                    }
+                    clip["scale"] = json!(scale);
+                    screenshot(&next, clip, tx)
+                })
             }
             "upload" => {
                 let root = self.uploads.as_ref().ok_or("Enable --uploads DIR first")?;

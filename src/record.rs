@@ -103,6 +103,10 @@ impl Recording {
         }
         self.steps.len()
     }
+    /// Adds what the user picked from the bar instead of doing it on the page.
+    pub fn picture(&mut self) -> usize {
+        self.add(json!({"action":"screenshot","keep":true}))
+    }
     pub fn save(&self, name: &str) -> std::result::Result<String, String> {
         crate::tasks::save(name, &self.steps)
     }
