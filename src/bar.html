@@ -425,7 +425,9 @@ function open(url){
  if(live)send('open',{id:t.id,url})
  render();send('page',{id:t.id})
 }
-function focusAddress(){shut();layout();send('focus');address.focus();address.select()}
+// Asking again while focused makes Windows drop the focus for a moment, which closes menus.
+const takeFocus=()=>{if(!document.hasFocus())send('focus')}
+function focusAddress(){shut();layout();takeFocus();address.focus();address.select()}
 function hide(){shut();render()}
 function show(kind,at,...items){
  dismiss();panel.hidden=false;panel.dataset.kind=kind;anchor=at;showSites=null
@@ -434,7 +436,7 @@ function show(kind,at,...items){
  panel.replaceChildren(...items)
  panel.setAttribute('aria-label',{menu:'Menu',suggest:'Suggestions'}[kind]||panel.querySelector('h2')?.textContent||'')
  layout()
- if(kind!=='suggest'){send('focus');panel.focus()}
+ if(kind!=='suggest'){takeFocus();panel.focus()}
 }
 function sheet(title,...items){
  const head=node('div','','head'),body=node('div','','body');head.append(node('h2',title,'grow'),iconBtn('stop','Close',hide));body.append(...items)
