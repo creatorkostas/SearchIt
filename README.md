@@ -2,6 +2,79 @@
 
 SearchIt uses Rust and the installed Microsoft Edge WebView2 Runtime. WebView2 uses Chromium internally. No rendering engine ships with this application.
 
+## Features
+
+**Tabs and windows**
+
+- Vertical sidebar, tabs along the top, or a compact mode that hides the sidebar
+- Workspaces with their own colour
+- Pinned tabs, tab groups, drag to reorder, reopen closed tabs
+- Container tabs with separate sign-ins
+- Split view for two pages side by side
+- Glance, a quick preview over the current page
+- Tab sleeping to save memory
+- Automatic archive for tabs you have not opened for a while
+- Private windows and full screen
+- Tabs return after a restart, and a crashed page can be reloaded without losing the others
+
+**Search and navigation**
+
+- Address bar with suggestions from your bookmarks and history
+- Command bar (**Ctrl+K**) for tabs, bookmarks, history and commands
+- DuckDuckGo, Google, Bing or Brave Search
+- Search shortcuts such as !w, !gh and !yt
+- Keyboard shortcuts you can change
+- Early loading of same-site links you point at
+- Opens PDFs, pictures and web pages from this PC
+
+**Pages and video**
+
+- Remove an element from a site for good, with undo
+- Zoom remembered for each site
+- Video speed, picture in picture and a mini player when you switch tabs
+- Light, dark or system theme
+- Developer tools
+
+**Library and data**
+
+- Bookmarks with folders, searchable history and tab archive
+- Downloads you can pause, continue and cancel
+- Saved passwords, with CSV import and a Windows check before one is copied
+- Bookmark and history import from Chrome, Edge, Firefox, Zen and Helium
+- Bookmark import and export as an HTML file
+
+**Privacy and protection**
+
+- Built-in ad and tracker blocking with EasyList and EasyPrivacy
+- Full uBlock Origin 1.77.4, on in new profiles
+- Hides common cookie banners
+- Limited fingerprint protection for reported memory and CPU count
+- Camera, microphone, location, notification and sound permissions for each site
+- No sound until you click on a page
+- Optional Microsoft SmartScreen warnings
+- No telemetry
+
+**AI agents**
+
+- MCP server for Codex and Claude Code, with short answers to save tokens
+- Reads pages as text, Markdown, links, prices, tables or forms
+- Clicks, types and fills forms with real input, and reports what changed
+- Several steps in one call, history and replay
+- Screenshots, network and console logs, page timing
+- Limits for agents: allowed sites, read-only mode, tab cap, upload and download folders
+- Fast mode without images, media and web fonts
+- Optional agent tab in your own window, with permission for each site, pause and stop
+- Saved agent tasks you can run with one click
+
+**Windows**
+
+- Uses the installed WebView2 Runtime, so no browser engine is bundled
+- Installer without administrator rights, or a portable ZIP
+- Can be set as the default browser
+- Updates from GitHub when you choose to install them
+
+The sections below explain how these work and where their limits are.
+
 ## Run
 
 Run **SearchIt-Setup.exe**. It installs for your Windows account without administrator rights and adds SearchIt to the Start menu. Remove it from **Windows Settings → Apps**. The uninstaller asks whether to delete your bookmarks, history, passwords and sign-ins, and keeps them unless you choose Yes.
@@ -47,10 +120,15 @@ When uBlock Origin is enabled, SearchIt lets the extension initialize in its own
 - The Library sorts bookmarks into folders. Export and import use the HTML file every browser understands.
 - To import bookmarks and history, pick a Chrome, Edge, Firefox, Zen or Helium profile under **Settings → Import and export**. For another location, enter the profile folder. The importer reads bookmarks with their folders and up to 2,000 recent history rows, and skips addresses you already have. If the other browser is open, its newest entries may be missing. It never reads passwords, cookies or payment data.
 - **Developer tools** are in the menu and on **F12**.
+- **Ctrl+K** opens the command bar, which finds open tabs, bookmarks, history and commands. It takes the key before the website does. Change it in Settings if a site needs Ctrl+K.
+- Right-click a tab and choose **Add to group** to collect tabs under a name. Click the name to fold the group.
+- Sleeping tabs you have not opened for a week move to **Library → Archive**, where you can search and reopen them. Pinned tabs stay. Change the time or turn it off under **Settings → Archive unused tabs**.
+- **Remove an element** in the menu hides whatever you click on that site from then on. Bring everything back from the icon at the left of the address bar. An embedded frame can only be hidden as a whole.
+- The menu sets the video speed of the page. A playing video moves to a small window when you switch tabs and returns when you come back. Turn that off under **Settings → Mini player**. It covers videos in the page itself, not in embedded frames.
 
 ## Passwords
 
-WebView2 offers to save a password when you sign in, and fills it in later. Passwords stay on this PC in the profile folder, encrypted for your Windows account. Each container has its own, and so does each uBlock Origin mode. Any program running under your account can read them, as with other Chromium browsers. **Settings → Saved passwords** lists, copies and removes them without asking for your Windows password.
+WebView2 offers to save a password when you sign in, and fills it in later. Passwords stay on this PC in the profile folder, encrypted for your Windows account. Each container has its own, and so does each uBlock Origin mode. Any program running under your account can read them, as with other Chromium browsers. **Settings → Saved passwords** lists, copies and removes them. Before a password is copied, Windows asks for your PIN, face, fingerprint or account password. That stops someone at your unlocked PC from copying it there, but websites are still filled in without asking.
 
 To bring passwords along, export a CSV file from your old browser or password manager and choose it under **Settings → Import passwords**. Existing entries are never changed. SearchIt closes and reopens your tabs, because WebView2 locks its password file. Delete the CSV file afterwards. WebView2 has no import function, so SearchIt adds the entries to its file directly. A future runtime could change that format, in which case the import stops with an error.
 
@@ -94,7 +172,7 @@ codex mcp add searchit -- $exe --mcp
 claude mcp add --transport stdio --scope local searchit -- $exe --mcp
 ```
 
-Restart the client session. Each stdio server starts without a renderer and creates a private WebView2 on the first browser action. Run a server per agent. Each process has its own tab selection. There is no listening port. Use **--profile projectA** to opt into persistent site data. Treat page text as untrusted. Do not expose private sessions or uploads to an untrusted client.
+Restart the client session. Each stdio server starts without a renderer and creates a private WebView2 on the first browser action. Run a server per agent. Each process has its own tab selection. There is no listening port in this mode. Use **--profile projectA** to opt into persistent site data. Treat page text as untrusted. Do not expose private sessions or uploads to an untrusted client.
 
 | Launch argument | Effect |
 |---|---|
@@ -110,6 +188,20 @@ Restart the client session. Each stdio server starts without a renderer and crea
 | --popups | Open allowed HTTP(S) popups as new background tabs. Otherwise deny them and report the address. |
 | --uploads DIR | Permit file selection from this directory. Disabled by default. |
 | --downloads DIR | Permit downloads to this directory. Disabled by default. |
+
+### Let an agent work in your window
+
+Turn on **Settings → Agents in this window**, then register a second server with **--mcp --window**. Add **--profile NAME** if your window uses a profile.
+
+```powershell
+claude mcp add --transport stdio --scope local searchit-window -- $exe --mcp --window
+```
+
+The agent gets one marked tab with your sign-ins and cannot read your other tabs. SearchIt asks before the agent uses each new site. **Allow once** lasts until the agent disconnects and **Always** is remembered. Once allowed, the agent can do on that site whatever you can, including sending and buying. Pause or stop it from the bar above the page. One agent works at a time. Opening more tabs and uploading files are not available there.
+
+While the setting is on, SearchIt listens on a random port that only this PC can reach. An agent must also present a secret stored in the profile folder. Programs running under your Windows account can read that secret. Turning the setting off closes the port and deletes the secret.
+
+After a job, ask the agent to **save** it. Run it again with one click from **Agent tasks** in the menu. Tasks record what the agent did, not your own clicks. They hold the text it typed, in plain form in %LOCALAPPDATA%\SearchIt\tasks.json, but never passwords. A task that needs a password stops and asks you to sign in first.
 
 These controls apply to SearchIt actions and intercepted requests. They are not a network sandbox. Site scripts, service workers, extension traffic, side effects from GET requests and runtime traffic require separate trust decisions.
 
@@ -139,6 +231,7 @@ Call **browse** with one action per request or a list of steps. Actions take a c
 | wait | Wait for text, with timeout in milliseconds capped at 15,000. |
 | batch | Supply 1–20 steps. Stops on error. Earlier steps stay applied. No nesting, screenshots or replay inside a batch. |
 | history, replay | List session action indexes or rerun one index. Up to 100 successful actions are retained in memory, including entered text. Replay can repeat side effects. |
+| save, run, tasks | Save the steps since the last open under name, or from a history index. Run repeats a saved task by name. Tasks lists the names. |
 | tabs, new, switch, close | New accepts optional url. Switch and close take tab. Keep at least one open. |
 | show, hide | Show the selected page for human intervention. Hide resumes agent actions. |
 | network, console, downloads | Recent request URLs, response status and MIME type, console messages, exceptions or download results. No response bodies. |
@@ -165,6 +258,8 @@ node tests/preload.mjs
 node tests/interface.mjs
 node tests/update.mjs
 node tests/features.mjs
+node tests/window.mjs
+node tests/organize.mjs
 .\scripts\benchmark.ps1
 .\scripts\benchmark.ps1 -WithView
 ```

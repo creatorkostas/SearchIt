@@ -16,7 +16,7 @@ await at('#address');await c('Input.insertText',{text:u+'/one'});await delay(300
 ok('navigated + docked',await j(`active().title==='/one'&&pill.offsetTop===7`))
 await at('#new');await c('Input.insertText',{text:'on'});await delay(300);ok('history suggestion',await j(`panel.querySelectorAll('.suggestion').length===1`))
 await key('ArrowDown','ArrowDown',40);await key('Enter','Enter',13);await delay(1200);ok('suggestion opened',await j(`active().title==='/one'&&local().length===2`))
-await at('#menu');ok('menu',await j(`!panel.hidden`));await key('ArrowDown','ArrowDown',40);ok('menu keyboard',await j(`document.activeElement.innerText.startsWith('New tab')`));await key('Escape','Escape',27);ok('esc closes',await j(`panel.hidden`))
+await at('#menu');ok('menu',await j(`!panel.hidden`));await key('ArrowDown','ArrowDown',40);ok('menu keyboard',await j(`document.activeElement.innerText.startsWith('Command bar')`));await key('Escape','Escape',27);ok('esc closes',await j(`panel.hidden`))
 await c('Emulation.setFocusEmulationEnabled',{enabled:true});await j(`window.asked=0;window.post=chrome.webview.postMessage.bind(chrome.webview);chrome.webview.postMessage=m=>{asked+=m.includes('"focus"');post(m)};0`);await at('#menu');ok('menu keeps the focus it has',await j(`!panel.hidden&&!asked`));await key('Escape','Escape',27);await c('Emulation.setFocusEmulationEnabled',{enabled:false})
 await at('#star');ok('bookmark+toast',await j(`state.bookmarks.length===1&&!$('toast').hidden`))
 const page=await a.connect('native-default',t=>t.url.endsWith('/one'))

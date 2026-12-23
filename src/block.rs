@@ -194,6 +194,13 @@ pub fn cosmetics(view: &WebView, url: &str) {
         .map(|s| format!("{s}{{display:none!important}}"))
         .collect::<String>();
     if !css.is_empty() {
-        let _=view.evaluate_script(&format!("(()=>{{if(location.href!=={})return;const s=document.createElement('style');s.textContent={};document.head?.append(s)}})()",serde_json::json!(url),serde_json::json!(css)));
+        let _ = crate::native::quiet(
+            &wry::WebViewExtWindows::webview(view),
+            &format!(
+                "(()=>{{if(location.href!=={})return;const s=document.createElement('style');s.textContent={};document.head?.append(s)}})()",
+                serde_json::json!(url),
+                serde_json::json!(css)
+            ),
+        );
     }
 }

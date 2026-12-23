@@ -67,7 +67,10 @@
       }
       throw Error(cover ? `Covered by ${cover.localName} "${clean(cover.innerText||cover.id||cover.className).slice(0,60)}". Close it first` : 'Control is outside the visible page')
     }
+    let who=null
     const run = () => {
+      // The user allowed this site, not wherever the page went since.
+      if (a.only && window===top && location.hostname!==a.only) throw Error('Page changed')
       switch (a.action) {
         case 'read': return clean(root.innerText).slice(a.offset)
         case 'probe': return document.body.innerText.includes(a.text) || Array.from(texts()).some(x=>x.includes(a.text)) ? 'yes' : 'no'
@@ -156,6 +159,8 @@
       }
       const e=state.refs.get(a.ref)
       if (!e?.isConnected) throw Error('Run snapshot again')
+      const twins=Array.from(state.refs.values()).filter(x=>(a.action!=='fill'||typable(x))&&label(x).toLowerCase()===label(e).toLowerCase())
+      who={name:label(e),nth:twins.indexOf(e),secret:e.type==='password'}
       switch(a.action) {
         case 'rect': {
           e.scrollIntoView({block:'center',behavior:'instant'})
@@ -219,6 +224,7 @@
       }
       return 'ok'
     }
-    return {ok:run().slice(0,a.limit)}
+    const ok=run().slice(0,a.limit)
+    return who?{ok,who}:{ok}
   } catch(e) {return {error:String(e)}}
 })

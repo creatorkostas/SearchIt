@@ -73,6 +73,11 @@ header .icon{width:34px;height:34px;justify-content:center;padding:0}
 .tab .mini{width:24px;height:24px;padding:0;justify-content:center;border-radius:6px;margin-right:6px;color:var(--dim)}
 .tab .mini:hover{background:var(--press);color:var(--ink)}.tab .mini svg{width:13px;height:13px}
 .tab .x{opacity:0}.tab:hover .x,.tab.active .x,.tab .x:focus-visible{opacity:1}
+.tab.agent{box-shadow:inset 0 0 0 1.5px var(--accent)}.tab.agent .box{background:var(--accent);color:var(--on)}
+.group{display:flex;align-items:center;flex:none;border-radius:8px;color:var(--dim)}.group:hover{background:var(--hover);color:var(--ink)}
+.group button{flex:1;height:30px;gap:7px;font-size:12px;font-weight:600;min-width:0}.group button:hover{background:none}.group svg{width:12px;height:12px;transition:rotate .15s}
+.group.fold svg{rotate:-90deg}.group i{width:8px;height:8px;border-radius:3px;flex:none}
+#tabs .tab.member{margin-left:12px}#strip .group{flex:0 0 auto;max-width:150px}
 .tab.sleep .main{opacity:.55}.tab.dragging{opacity:.4}
 #pins .tab{background:color-mix(in oklab,var(--card) 45%,transparent)}
 #pins .tab.active{background:var(--lift)}
@@ -110,7 +115,7 @@ h2{font-size:17px;font-weight:600;margin:0}p{margin:0;line-height:1.5;text-wrap:
 .soft{background:var(--hover);padding:7px 12px}.soft:hover{background:var(--press)}
 .danger{color:var(--bad)}
 /* Overlays: opaque, because the window region cuts them out over the page */
-#panel,#toast,#glance{position:fixed;z-index:5;background:var(--lift);border:1px solid var(--line);border-radius:12px}
+#panel,#toast,#glance,#agent{position:fixed;z-index:5;background:var(--lift);border:1px solid var(--line);border-radius:12px}
 #panel{display:flex;flex-direction:column;padding:6px;outline:0}
 #panel>*{animation:rise .16s var(--ease)}
 @keyframes rise{from{opacity:.2;translate:0 -4px}}
@@ -135,6 +140,8 @@ h2{font-size:17px;font-weight:600;margin:0}p{margin:0;line-height:1.5;text-wrap:
 .empty{padding:36px 0;text-align:center;color:var(--dim)}
 #toast{display:flex;align-items:center;gap:10px;padding:6px 8px 6px 14px;min-height:42px;max-width:460px}
 #toast.plain{padding-right:14px}
+#agent{z-index:4;display:flex;align-items:center;gap:8px;padding:6px 8px 6px 14px;min-height:42px;max-width:min(620px,calc(100vw - 24px))}#agent .solid{padding:7px 12px}
+.bar-find{height:40px;margin:2px 2px 6px;flex:none}.bar-list{overflow:auto;scrollbar-width:none;display:flex;flex-direction:column}.bar-list button{flex:none;width:100%;padding:8px 10px}
 #glance{border-radius:14px;z-index:4}#glance>div{display:flex;align-items:center;gap:6px;height:42px;padding:0 7px 0 14px}
 .rim{position:fixed;z-index:9}
 .private #side,.private header{--accent:oklch(.8 .1 300)}
@@ -162,11 +169,13 @@ h2{font-size:17px;font-weight:600;margin:0}p{margin:0;line-height:1.5;text-wrap:
 <div id="glance" hidden><div><span class="grow"></span><button id="keep" class="soft">Open as tab</button><button id="dismiss" title="Close preview (Esc)"></button></div></div>
 <section id="panel" role="dialog" tabindex="-1" hidden></section>
 <div id="toast" role="status" hidden></div>
+<div id="agent" role="alertdialog" aria-label="Agent" hidden></div>
 <script>
 const $=id=>document.getElementById(id)
 const send=(op,data={})=>window.ipc.postMessage(JSON.stringify({op,...data}))
 const panel=$('panel'),address=$('address'),pill=$('pill')
 const art={
+ robot:'<rect x="4.500" y="8.500" width="15" height="11" rx="3"/><path d="M12 8.500V4.500M9.500 13v1.500M14.500 13v1.500"/>',group:'<rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><path d="M16.500 13.500v6m-3-3h6"/>',archive:'<rect x="4" y="5" width="16" height="4.500" rx="1.500"/><path d="M5.500 9.500V17a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V9.500M10 13h4"/>',zap:'<path d="M4 4h4M4 4v4M20 4h-4M20 4v4M4 20h4M4 20v-4M20 20h-4M20 20v-4M9 9l6 6M15 9l-6 6"/>',
  side:'<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/>',back:'<path d="M19 12H5m6-6-6 6 6 6"/>',forward:'<path d="M5 12h14m-6-6 6 6-6 6"/>',
  reload:'<path d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7"/>',stop:'<path d="m6 6 12 12M18 6 6 18"/>',split:'<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M12 4v16"/>',
  menu:'<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="2.6"/>',min:'<path d="M5 12h14"/>',max:'<rect x="5" y="5" width="14" height="14" rx="1.5"/>',restore:'<path d="M9 9V5h10v10h-4"/><rect x="5" y="9" width="10" height="10" rx="1.5"/>',
@@ -182,19 +191,19 @@ const art={
 const svg=name=>`<svg viewBox="0 0 24 24" aria-hidden="true">${art[name]}</svg>`
 const icon=name=>{const e=document.createElement('template');e.innerHTML=svg(name);return e.content.firstChild}
 const paint=(el,name)=>{if(el.dataset.art!==name){el.querySelector('svg')?.remove();el.prepend(icon(name));el.dataset.art=name}}
-const defaults={New:'T',Close:'W',Address:'L',Bookmark:'D',History:'H',Downloads:'J',Private:'Shift+N',Compact:'Shift+B',Split:'Shift+S',Glance:'Shift+G',Reopen:'Shift+T',Next:'Shift+K',Open:'O'}
-const labels={New:'New tab',Close:'Close tab',Address:'Focus address bar',Bookmark:'Bookmark page',History:'History',Downloads:'Downloads',Private:'New private window',Compact:'Hide or show sidebar',Split:'Split view',Glance:'Preview a page',Reopen:'Reopen closed tab',Next:'Next tab',Open:'Open file'}
+const defaults={New:'T',Close:'W',Address:'L',Bookmark:'D',History:'H',Downloads:'J',Private:'Shift+N',Compact:'Shift+B',Split:'Shift+S',Glance:'Shift+G',Reopen:'Shift+T',Next:'Shift+K',Open:'O',Command:'K'}
+const labels={New:'New tab',Close:'Close tab',Address:'Focus address bar',Bookmark:'Bookmark page',History:'History',Downloads:'Downloads',Private:'New private window',Compact:'Hide or show sidebar',Split:'Split view',Glance:'Preview a page',Reopen:'Reopen closed tab',Next:'Next tab',Open:'Open file',Command:'Command bar'}
 const fixed=['Tab','Shift+Tab','1','2','3','4','5','6','7','8','9','F11','+','Shift++','-','0']
 const tints={Lagoon:[195,.045],Moss:[150,.045],Ember:[48,.05],Rose:[5,.045],Iris:[290,.045],Graphite:[230,.008]}
 const engines={ddg:['DuckDuckGo','https://duckduckgo.com/?q='],g:['Google','https://www.google.com/search?q='],b:['Bing','https://www.bing.com/search?q='],br:['Brave Search','https://search.brave.com/search?q=']}
 const bangs={w:'https://en.wikipedia.org/wiki/Special:Search?search=',gh:'https://github.com/search?q=',yt:'https://www.youtube.com/results?search_query=',mdn:'https://developer.mozilla.org/en-US/search?q=',so:'https://stackoverflow.com/search?q=',r:'https://www.reddit.com/search/?q=',...Object.fromEntries(Object.entries(engines).map(([k,v])=>[k,v[1]]))}
-let state={tabs:[],active:0,space:'Home',spaces:['Home'],tints:{},icons:{},bookmarks:[],history:[],keys:{...defaults},layout:'vertical',minutes:15,theme:'auto',engine:'ddg',downloads:[],zoom:{},smartscreen:true,passwords:true}
-let next=0,secondary=0,peek=null,privateMode=false,closed=[],living=new Set(),timer,toastTimer,reveal=false,full=false,profiles=[],about={},update={},sites=[],showSites=null
+let state={tabs:[],active:0,space:'Home',spaces:['Home'],tints:{},icons:{},bookmarks:[],history:[],keys:{...defaults},layout:'vertical',minutes:15,theme:'auto',engine:'ddg',downloads:[],zoom:{},smartscreen:true,passwords:true,archive:[],archiveDays:7,folded:{},hidden:{},agents:false,agentSites:[],mini:true}
+let next=0,secondary=0,peek=null,privateMode=false,closed=[],living=new Set(),timer,toastTimer,reveal=false,full=false,profiles=[],about={},update={},sites=[],showSites=null,tasks=[]
 const active=()=>state.tabs.find(t=>t.id===state.active)
 const local=()=>state.tabs.filter(t=>t.space===state.space)
 const save=()=>{if(privateMode)return;clearTimeout(timer);timer=setTimeout(flush,100)}
 // Live details of a page (loading, sound) mean nothing after a restart.
-const flush=()=>{if(!privateMode)send('save',{state:{...state,tabs:state.tabs.map(({id,url,title,container,space,pin,used,sleep})=>({id,url,title,container,space,pin,used,sleep}))}})}
+const flush=()=>{if(!privateMode)send('save',{state:{...state,tabs:state.tabs.map(({id,url,title,container,space,pin,used,sleep,group})=>({id,url,title,container,space,pin,used,sleep,group}))}})}
 function node(tag,text,cls=''){const e=document.createElement(tag);e.className=cls;e.textContent=text;return e}
 function btn(text,fn,cls='',art){const e=node('button',text,cls);if(art)e.prepend(icon(art));e.onclick=fn;return e}
 function iconBtn(art,title,fn,cls=''){const e=btn('',fn,cls,art);e.title=title;e.setAttribute('aria-label',title);return e}
@@ -249,9 +258,12 @@ function layout(){
  const put=(t,x,y,w,h,r=10)=>{
   if(!t?.url||t.crashed)return
   if(!living.has(t.id)){living.add(t.id);t.zoom=1}
+  const at=visible.findIndex(v=>v.id===t.id);if(at>=0)visible.splice(at,1)
   visible.push({id:t.id,container:t.container,url:t.url,x,y,w,h})
   regions.push([x,y,w,h,r,false])
  }
+ const robot=state.tabs.find(t=>t.agent)
+ if(robot&&!robot.crashed)visible.push({id:robot.id,container:robot.container,url:robot.url,x:page.x,y:page.y,w:page.w,h:page.h})
  if(covered)put(t,0,0,innerWidth,innerHeight,0)
  else{
   const other=t?.url&&local().find(o=>o.id===secondary&&o!==t),half=(page.w-8)/2
@@ -266,7 +278,8 @@ function layout(){
  }
  placePanel(spot)
  if(!$('toast').hidden)$('toast').style.cssText=`left:${page.x+(page.w-$('toast').offsetWidth)/2}px;top:${innerHeight-24-$('toast').offsetHeight}px`
- for(const el of [!wide&&$('side'),panel,$('toast')])
+ if(!$('agent').hidden)$('agent').style.cssText=`left:${page.x+(page.w-$('agent').offsetWidth)/2}px;top:${page.y+10}px`
+ for(const el of [!wide&&$('side'),panel,$('toast'),$('agent')])
   if(el&&!el.hidden)regions.push([el.offsetLeft,el.offsetTop,el.offsetWidth,el.offsetHeight,12,true])
  const geometry=JSON.stringify([visible.map(v=>[v.id,v.x,v.y,v.w,v.h]),regions,devicePixelRatio])
  if(geometry===previousLayout)return
@@ -300,7 +313,7 @@ function makeRow(tab){
   e.preventDefault()
   if(dragged===tab)return
   const a=state.tabs.indexOf(dragged),b=state.tabs.indexOf(tab)
-  state.tabs.splice(b,0,...state.tabs.splice(a,1));dragged.pin=tab.pin;render()
+  state.tabs.splice(b,0,...state.tabs.splice(a,1));dragged.pin=tab.pin;dragged.group=tab.group;render()
  }
  return r
 }
@@ -308,7 +321,7 @@ let dragged
 function updateRow(tab){
  const r=tabRows.get(tab)
  if(!r)return
- const mark=[tab.title,tab.url,tab.container,tab.id===state.active,tab.sleep,tab.pin,tab.audio,tab.muted,tab.loading,state.icons[host(tab.url)]?.length].join('|')
+ const mark=[tab.title,tab.url,tab.container,tab.id===state.active,tab.sleep,tab.pin,tab.audio,tab.muted,tab.loading,tab.agent,tab.group,state.icons[host(tab.url)]?.length].join('|')
  if(r.mark===mark)return
  r.mark=mark
  const main=r.firstElementChild,name=tab.title||(tab.url?pretty(tab.url):'New tab')
@@ -321,7 +334,8 @@ function updateRow(tab){
  const label=main.querySelector('.label'),box=main.querySelector('.box')
  if(label.textContent!==name)label.textContent=name
  main.title=tab.url?name+'\n'+pretty(tab.url):name
- box.textContent=tab.container;box.hidden=tab.container==='default'
+ box.textContent=tab.agent?'Agent':tab.container;box.hidden=!tab.agent&&tab.container==='default'
+ r.classList.toggle('agent',!!tab.agent);r.classList.toggle('member',!!tab.group&&!tab.pin)
  r.classList.toggle('active',tab.id===state.active)
  r.classList.toggle('sleep',!!tab.sleep);r.classList.toggle('pinned',!!tab.pin)
  const sound=r.children[1];sound.hidden=!tab.audio&&!tab.muted
@@ -346,6 +360,74 @@ function toolbar(){
 const isFile=url=>/^file:/i.test(url)
 const connection=url=>isFile(url)?'File on this PC':/^https:/i.test(url)?'Connection is encrypted':'Connection is not encrypted'
 let lastSpaces,lastLook
+const groups=(space=state.space)=>[...new Set(state.tabs.filter(t=>t.space===space&&t.group).map(t=>t.group))]
+const foldKey=name=>state.space+'\n'+name
+const heads=new Map()
+// A group is a name that tabs of one workspace share. Its heading comes before its first tab.
+function groupHead(name,count){
+ const key=foldKey(name)
+ if(!heads.has(key)){
+  const h=node('div','','group'),b=btn('',()=>{if(state.folded[key])delete state.folded[key];else state.folded[key]=true;render()},'','down'),dot=node('i','')
+  dot.style.background=`oklch(.62 .13 ${([...name].reduce((n,c)=>n*31+c.charCodeAt()|0,7)>>>0)%360})`
+  b.append(dot,node('span','','grow'),node('span','','dim'));h.append(b)
+  h.oncontextmenu=e=>{e.preventDefault();groupMenu(name,e)}
+  h.ondragover=e=>{if(!dragged)return;e.preventDefault();if(dragged.group!==name){dragged.pin=false;join(dragged,name)}}
+  heads.set(key,h)
+ }
+ const h=heads.get(key),b=h.firstChild,fold=!!state.folded[key]
+ b.children[2].textContent=name;b.children[3].textContent=count;b.title=name;b.setAttribute('aria-expanded',!fold);h.classList.toggle('fold',fold)
+ return h
+}
+function grouped(list){
+ const out=[],done=new Set()
+ for(const t of list){
+  if(!t.group){out.push(t);continue}
+  if(done.has(t.group))continue
+  done.add(t.group)
+  const all=list.filter(o=>o.group===t.group)
+  out.push(groupHead(t.group,all.length),...state.folded[foldKey(t.group)]?all.filter(o=>o.id===state.active):all)
+ }
+ return out
+}
+function join(t,name){
+ state.tabs.splice(state.tabs.indexOf(t),1)
+ const last=name?state.tabs.findLastIndex(o=>o.space===t.space&&o.group===name):-1
+ state.tabs.splice(last<0?state.tabs.length:last+1,0,t)
+ if(name){t.group=name;t.pin=false}else delete t.group
+ render()
+}
+function groupMenu(name,e){
+ const all=()=>local().filter(t=>t.group===name)
+ list([e.clientX,e.clientY],['edit','Rename',()=>ask('Rename group',to=>{to=to.slice(0,40);for(const t of all())t.group=to;render()},'','Rename',name)],
+ ['moon','Put to sleep',()=>{for(const t of all())if(t.id!==state.active&&t.id!==secondary&&!t.agent&&living.has(t.id))hibernate(t);render()}],
+ ['archive','Archive tabs',()=>archive(all())],
+ ['group','Ungroup',()=>{for(const t of all())delete t.group;render()}],'-',['stop','Close tabs',()=>{for(const t of all())closeTab(t.id)},0,'danger'])
+}
+const newGroup=t=>ask('New group',s=>join(t,s.slice(0,40)),'Name, such as Trip','Create')
+// Archived tabs are [title, address, date, workspace, group, container].
+function archive(tabs){
+ for(const t of tabs){
+  if(t.url&&!privateMode)state.archive.unshift([t.title||pretty(t.url),t.url,Date.now(),t.space,t.group,t.container])
+  if(living.has(t.id))drop(t.id)
+  if(t.id===secondary)secondary=0
+ }
+ state.archive.length=Math.min(2000,state.archive.length)
+ const gone=new Set(tabs);state.tabs=state.tabs.filter(t=>!gone.has(t))
+ if(!active()){const last=local().sort((a,b)=>(b.used||0)-(a.used||0))[0];if(last)select(last.id);else fresh()}else render()
+}
+function unarchive(e){
+ state.archive.splice(state.archive.indexOf(e),1)
+ const [title,url,,space,group,container]=e,t={id:++next,url,title,container:container||'default',space:state.spaces.includes(space)?space:state.space,pin:false}
+ state.tabs.push(t);if(group)join(t,group);select(t.id)
+}
+// A page that is loaded may hold unsent text, so only sleeping tabs are put away.
+function archiveUnused(){
+ if(privateMode||!state.archiveDays)return
+ for(const t of state.tabs)t.used||=Date.now()
+ const old=state.tabs.filter(t=>t.url&&t!==active()&&t.id!==secondary&&!t.pin&&!t.agent&&!living.has(t.id)&&Date.now()-t.used>state.archiveDays*864e5)
+ if(!old.length)return
+ archive(old);toast(old.length===1?'1 unused tab archived':`${old.length} unused tabs archived`,'View',()=>library('archive'))
+}
 function render(){
  const t=active(),m=mode()
  const [h,c]=tints[privateMode?'Iris':state.tints[state.space]]||tints[Object.keys(tints)[state.spaces.indexOf(state.space)%6]]
@@ -366,16 +448,21 @@ function render(){
  }
  const flat=m==='horizontal',tabs=local(),pins=tabs.filter(t=>t.pin),rest=tabs.filter(t=>!t.pin),keep=new Set(tabs)
  for(const [tab,r] of tabRows)if(!keep.has(tab)){r.remove();tabRows.delete(tab)}
- const fill=(box,list)=>list.forEach((tab,i)=>{
-  if(!tabRows.has(tab))tabRows.set(tab,makeRow(tab))
-  updateRow(tab)
-  const r=tabRows.get(tab)
-  if(box.children[i]!==r)box.insertBefore(r,box.children[i]||null)
- })
- if(flat)fill($('strip'),[...pins,...rest]);else{fill($('pins'),pins);fill($('tabs'),rest)}
+ const fill=(box,list)=>{
+  list.forEach((tab,i)=>{
+   if(tab instanceof Node){if(box.children[i]!==tab)box.insertBefore(tab,box.children[i]||null);return}
+   if(!tabRows.has(tab))tabRows.set(tab,makeRow(tab))
+   updateRow(tab)
+   const r=tabRows.get(tab)
+   if(box.children[i]!==r)box.insertBefore(r,box.children[i]||null)
+  })
+  while(box.children.length>list.length)box.lastChild.remove()
+ }
+ const rows=grouped(rest)
+ if(flat)fill($('strip'),[...pins,...rows]);else{fill($('pins'),pins);fill($('tabs'),rows)}
  toolbar()
  if(!t?.url)home()
- layout();save()
+ agentBar();layout();save()
 }
 let lastHome
 function home(){
@@ -397,8 +484,13 @@ function dismiss(){if(peek)drop(peek.id);peek=null;$('glance').hidden=true}
 function shut(){panel.hidden=true;anchor=null;showSites=null}
 function select(id){
  dismiss();shut();address.blur();reveal=false
+ const from=active()
  if(secondary===id)secondary=state.active
- state.active=id;const t=active();t.used=Date.now();t.sleep=false;state.space=t.space
+ state.active=id;const t=active();t.used=Date.now()
+ if(from&&from!==t&&from.id!==secondary&&from.audio&&state.mini!==false){from.mini=true;send('mini',{id:from.id,on:true})}
+ if(t.mini){t.mini=false;send('mini',{id,on:false})}
+ if(from&&from!==t)from.used=Date.now()
+ t.sleep=false;state.space=t.space
  render()
  if(t.url)send('page',{id})
 }
@@ -411,6 +503,7 @@ function fresh(url='',container=active()?.container||'default'){
 function closeTab(id){
  const t=state.tabs.find(t=>t.id===id)
  if(!t)return
+ if(t.agent){t.agent='';send('agent-stop')}
  if(t.url&&!privateMode){closed.unshift(t);closed.length=Math.min(20,closed.length)}
  drop(id);Object.assign(t,{loading:false,audio:false,back:false,forward:false})
  state.tabs=state.tabs.filter(t=>t.id!==id)
@@ -502,9 +595,12 @@ function tabMenu(t,e){
  list([e.clientX,e.clientY],['pin',t.pin?'Unpin':'Pin',()=>{t.pin=!t.pin;render()}],
  t.url&&['copy','Duplicate',()=>fresh(t.url,t.container)],
  t.url&&['copy','Copy address',()=>copy(t.url,'Address copied')],
- t.id!==state.active&&t.url&&!t.sleep&&['moon','Put to sleep',()=>{if(t.id===secondary)secondary=0;hibernate(t);render()}],
+ t.id!==state.active&&t.url&&!t.sleep&&!t.agent&&['moon','Put to sleep',()=>{if(t.id===secondary)secondary=0;hibernate(t);render()}],
+ !t.pin&&['group','Add to group',()=>{const all=groups(t.space).filter(g=>g!==t.group);if(!all.length)newGroup(t);else list([e.clientX,e.clientY],...all.map(g=>['group',g,()=>join(t,g)]),'-',['plus','New group',()=>newGroup(t)])}],
+ t.group&&['undo','Remove from group',()=>join(t)],
+ t.id!==state.active&&t.url&&!t.agent&&['archive','Archive',()=>archive([t])],
  ...state.spaces.filter(s=>s!==t.space).map(s=>['move','Move to '+s,()=>{t.space=s;if(t.id===state.active){const last=local()[0];if(last)select(last.id);else fresh()}else{if(t.id===secondary)secondary=0;render()}}]),
- '-',['stop','Close',()=>closeTab(t.id),state.keys.Close],local().length>1&&['stop','Close other tabs',()=>{for(const o of local())if(o!==t&&!o.pin)closeTab(o.id);select(t.id)}])
+ '-',['stop','Close',()=>closeTab(t.id),state.keys.Close],local().length>1&&['stop','Close other tabs',()=>{for(const o of local())if(o!==t&&!o.pin&&!o.agent)closeTab(o.id);select(t.id)}])
 }
 function bookmark(){
  const t=active();if(!t.url)return
@@ -594,7 +690,7 @@ function transfer(i){
 function leave(go){if(state.downloads.some(d=>d.state==='active'))toast('A download is still running','Close anyway',go);else go()}
 function library(key,query='',folder=''){
  const entries=state[key],find=node('input','','field grow'),out=node('div',''),seg=node('div','','seg')
- for(const [k,name] of [['bookmarks','Bookmarks'],['history','History'],['downloads','Downloads']])seg.append(btn(name,()=>library(k,find.value),k===key?'on':''))
+ for(const [k,name] of [['bookmarks','Bookmarks'],['history','History'],['downloads','Downloads'],['archive','Archive']])seg.append(btn(name,()=>library(k,find.value),k===key?'on':''))
  find.placeholder='Search '+key;find.setAttribute('aria-label',find.placeholder);find.value=query
  const day=at=>{if(!at)return 'Earlier';const days=Math.round((new Date().setHours(0,0,0,0)-new Date(at).setHours(0,0,0,0))/864e5);return days<1?'Today':days<2?'Yesterday':new Date(at).toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long'})}
  const fill=()=>{
@@ -608,14 +704,14 @@ function library(key,query='',folder=''){
   }
   for(const e of hits.slice(0,200)){
    if(key==='downloads'){out.append(downloadRow(e));continue}
-   if(key==='history'&&group!==day(e[2]))out.append(node('h3',group=day(e[2])))
-   const r=node('div','','entry'),b=btn('',()=>open(e[1]),'grow');b.style.display='flex'
+   if((key==='history'||key==='archive')&&group!==day(e[2]))out.append(node('h3',group=day(e[2])))
+   const r=node('div','','entry'),b=btn('',()=>key==='archive'?unarchive(e):open(e[1]),'grow');b.style.display='flex'
    const name=node('span',e[0],'grow');b.append(favicon(e[1]),name,node('span',host(e[1]),'dim'));b.title=e[1]
    r.append(b,iconBtn('peek','Preview',()=>glance(e[1]),'mini'))
    if(key==='bookmarks')r.append(iconBtn('folder','Move to a folder',ev=>moveBookmark(e,[ev.clientX,ev.clientY]),'mini'))
    r.append(iconBtn('bin','Remove',()=>{entries.splice(entries.indexOf(e),1);save();r.remove()},'mini'));out.append(r)
   }
-  if(!hits.length&&!(here&&out.children.length))out.append(node('p',q?`Nothing matches “${find.value.trim()}”.`:key==='history'?'Pages you visit will appear here.':key==='downloads'?'Files you download will appear here.':'Press Ctrl+'+state.keys.Bookmark+' on a page to bookmark it.','empty'))
+  if(!hits.length&&!(here&&out.children.length))out.append(node('p',q?`Nothing matches “${find.value.trim()}”.`:key==='history'?'Pages you visit will appear here.':key==='downloads'?'Files you download will appear here.':key==='archive'?'Tabs you have not used for a while move here.':'Press Ctrl+'+state.keys.Bookmark+' on a page to bookmark it.','empty'))
   if(hits.length>200)out.append(node('p','Showing the first 200. Search to narrow the list.','empty'))
  }
  find.oninput=fill;fill()
@@ -639,7 +735,103 @@ function split(){
 function hibernate(t){drop(t.id);t.sleep=true;t.ubo=t.loading=t.audio=false}
 const nav=op=>send(op,{id:state.active})
 const cycle=n=>{const tabs=local();select(tabs[(tabs.indexOf(active())+n+tabs.length)%tabs.length].id)}
-const actions={New:()=>{if(active()?.url)fresh();else focusAddress()},Close:()=>closeTab(state.active),Address:focusAddress,Bookmark:bookmark,History:()=>library('history'),Downloads:()=>library('downloads'),Open:()=>send('pick',{what:'page'}),Private:()=>send('private'),Compact:()=>{state.layout=state.layout==='compact'?'vertical':'compact';reveal=false;hide()},Split:split,Glance:()=>ask('Preview a page',s=>glance(urlFor(s)),'Search or enter address','Preview'),Reopen:reopen,Next:()=>cycle(1)}
+const actions={New:()=>{if(active()?.url)fresh();else focusAddress()},Close:()=>closeTab(state.active),Address:focusAddress,Bookmark:bookmark,History:()=>library('history'),Downloads:()=>library('downloads'),Open:()=>send('pick',{what:'page'}),Private:()=>send('private'),Compact:()=>{state.layout=state.layout==='compact'?'vertical':'compact';reveal=false;hide()},Split:split,Glance:()=>ask('Preview a page',s=>glance(urlFor(s)),'Search or enter address','Preview'),Reopen:reopen,Next:()=>cycle(1),Command:()=>{if(!panel.hidden&&panel.dataset.view==='command')hide();else commandBar()}}
+const arts={New:'plus',Close:'stop',Address:'search',Bookmark:'star',History:'clock',Downloads:'save',Private:'mask',Compact:'side',Split:'split',Glance:'peek',Reopen:'undo',Next:'move',Open:'folder'}
+function commands(){
+ const url=active().url
+ return [...Object.keys(arts).map(k=>[arts[k],labels[k],actions[k],'Ctrl+'+state.keys[k]]),
+ ['gear','Settings',settings],['star','Bookmarks',()=>library('bookmarks')],['archive','Archived tabs',()=>library('archive')],['copy','Saved passwords',logins],['lock','Site permissions',allSites],
+ ['robot','Agent tasks',showTasks],['box','New container tab',newContainer],['plus','New workspace',newSpace],['group','Group this tab',()=>newGroup(active())],
+ ...(url?[['zap','Remove an element',zap],['pip','Picture in picture',()=>nav('pip')],['code','Developer tools',()=>nav('tools')],['plus','Zoom in',()=>zoom(1)],['min','Zoom out',()=>zoom(-1)],...[1,1.25,1.5,2].map(n=>['play','Video speed '+n+'×',()=>rate(n)])]:[]),
+ ...state.spaces.filter(s=>s!==state.space).map(s=>['side','Go to workspace '+s,()=>space(s)]),
+ ...tasks.map(t=>['play','Run task '+t.name,()=>runTask(t.name)])]
+}
+function commandBar(){
+ send('agent-tasks')
+ const find=node('input','','field bar-find'),out=node('div','','bar-list')
+ find.placeholder='Search tabs, pages and commands';find.setAttribute('aria-label',find.placeholder)
+ let rows=[],at=0
+ const go=i=>{const run=rows[i]?.run;if(run){shut();layout();run()}}
+ const mark=i=>{rows[at]?.classList.remove('primary');at=(i+rows.length)%rows.length;rows[at]?.classList.add('primary');rows[at]?.scrollIntoView({block:'nearest'})}
+ const fill=()=>{
+  const q=find.value.trim().toLowerCase(),words=q.split(/\s+/),hit=text=>words.every(w=>text.toLowerCase().includes(w)),items=[]
+  const add=(front,text,hint,run)=>{const b=btn('',()=>go(rows.indexOf(b)));b.run=run;b.append(front,node('span',text,'grow'),node('span',hint,'dim'));items.push(b)}
+  const tabs=state.tabs.filter(t=>t.url&&t!==active()&&hit((t.title||'')+' '+t.url)).sort((a,b)=>(b.used||0)-(a.used||0)).slice(0,5)
+  for(const t of tabs)add(favicon(t.url),t.title||pretty(t.url),t.space===state.space?'Tab':'Tab in '+t.space,()=>select(t.id))
+  for(const [art,text,run,hint] of commands().filter(c=>hit(c[1])).slice(0,q?7:6))add(icon(art),text,hint||'',run)
+  if(q){
+   const open=new Set(tabs.map(t=>t.url))
+   for(const [title,url] of matches(q))if(!open.has(url))add(favicon(url),title,host(url),()=>fresh(url))
+   const url=urlFor(find.value);add(icon('search'),find.value.trim(),url.startsWith((engines[state.engine]||engines.ddg)[1])?'Search':'Open',()=>fresh(url))
+  }
+  rows=items;out.replaceChildren(...items);at=0;mark(0);layout()
+ }
+ find.oninput=fill
+ find.onkeydown=e=>{
+  if(e.isComposing)return
+  if(/^Arrow(Up|Down)$/.test(e.key)){e.preventDefault();mark(at+(e.key==='ArrowDown'?1:-1))}
+  if(e.key==='Enter'){e.preventDefault();go(at)}
+ }
+ show('ask',[(innerWidth-Math.min(560,innerWidth-24))/2,Math.max(60,innerHeight*.14)],find,out);panel.dataset.view='command';fill();find.focus()
+}
+// Elements the user removed, by site.
+const sendHidden=()=>send('hidden',{sites:state.hidden})
+function zap(){
+ const t=active();if(!host(t.url)||isFile(t.url)||!living.has(t.id)){toast('Open a web page first');return}
+ toast('Click what should disappear. Up arrow takes more, Esc cancels.');send('zap',{id:t.id})
+}
+function zapped(t,selector){
+ if(!selector)return
+ const h=host(t.url),all=state.hidden[h]||=[]
+ if(!all.includes(selector))all.push(selector)
+ sendHidden();save()
+ toast('Removed from '+h,'Undo',()=>{const now=(state.hidden[h]||[]).filter(s=>s!==selector);if(now.length)state.hidden[h]=now;else delete state.hidden[h];sendHidden();save()})
+}
+const rates=[.5,.75,1,1.25,1.5,1.75,2,2.5,3]
+function rate(to){const t=active();if(t.url)send('rate',{id:t.id,rate:to})}
+const nextRate=step=>{const now=active().rate||1;rate(rates[Math.max(0,Math.min(rates.length-1,rates.indexOf(now)+step))])}
+// Agent in this window
+const sendAgents=()=>send('agents',{on:!!state.agents,sites:state.agentSites})
+let asked
+function agentBar(){
+ const e=$('agent'),t=state.tabs.find(t=>t.agent)
+ if(asked){
+  const h=asked,answer=(allow,always)=>{asked=null;if(always&&!state.agentSites.includes(h)){state.agentSites.push(h);save();sendAgents()}send('agent-answer',{host:h,allow});agentBar()}
+  e.replaceChildren(icon('robot'),node('span','Let the agent use '+h+' with your sign-ins?','grow'),btn('Not now',()=>answer(false),'soft'),btn('Always',()=>answer(true,true),'soft'),btn('Allow once',()=>answer(true),'solid'))
+  e.dataset.kind='ask'
+ }else if(t&&t===active()){
+  const paused=t.agent==='paused'
+  e.replaceChildren(icon('robot'),node('span',paused?'Paused. The tab is yours.':t.note||'An agent is using this tab','grow'),btn(paused?'Continue':'Pause',()=>{t.agent=paused?'on':'paused';send('agent-pause',{on:!paused});agentBar()},'soft'),btn('Stop',()=>send('agent-stop'),'soft danger'))
+  e.dataset.kind='work'
+ }else{if(!e.hidden){e.hidden=true;layout()}return}
+ e.hidden=false;layout()
+}
+function agentEvent(v){
+ const t=state.tabs.find(t=>t.agent)
+ if(v.ask)asked=v.ask
+ if(v.tab){
+  const id=++next,made={id,url:'',title:'Agent',container:'default',space:state.space,pin:false,used:Date.now(),agent:'on'}
+  if(t)delete t.agent
+  state.tabs.push(made);living.add(id);send('agent-tab',{id})
+  if(v.show)select(id)
+ }
+ if(v.show&&t&&!v.tab)select(t.id)
+ if(v.done){asked=null;for(const o of state.tabs)if(o.agent){delete o.agent;delete o.note;if(!o.url&&o!==active())closeTab(o.id)}}
+ render()
+}
+function runTask(name){send('agent-run',{name})}
+function taskEvent(v){
+ const t=state.tabs.find(t=>t.agent)
+ if(v.step){if(t){t.note=`${v.name}: step ${v.step} of ${v.of}`;agentBar()}return}
+ if(v.done)toast(`“${v.name}” finished`);else toast(`“${v.name}” stopped. ${v.error}`.slice(0,240))
+}
+function showTasks(){send('agent-tasks');sheet('Agent tasks',node('div',''));panel.dataset.view='tasks';fillTasks()}
+function fillTasks(){
+ if(panel.hidden||panel.dataset.view!=='tasks')return
+ panel.querySelector('.body').replaceChildren(...tasks.map(t=>setting(t.name,[...new Set(t.steps.filter(s=>s.url).map(s=>host(s.url)))].join(', ')+`. ${t.steps.length} steps`,
+  btn('Run',()=>{hide();runTask(t.name)},'solid'),iconBtn('bin','Remove '+t.name,()=>send('agent-forget',{name:t.name}),'icon'))),
+  ...(tasks.length?[]:[node('p','No tasks yet. After an agent has done a job, tell it to save the job as a task. It then runs here with one click.','empty')]))
+}
 function protect(on){state.extension=on;send('consent',{enabled:on});restartPages()}
 // The native side closed every page. Drawing the layout opens them again.
 function restartPages(){
@@ -667,7 +859,7 @@ function siteInfo(){
  const origin=originOf(t.url),h=node('h2',isFile(t.url)?'Local file':host(t.url)),out=node('div','')
  h.style.cssText='padding:10px 10px 2px;font-size:15px';out.style.padding='8px 10px 6px'
  const note=node('p',connection(t.url)+'.','dim');note.style.padding='0 10px'
- const fill=()=>{if(!isFile(t.url))out.replaceChildren(...[2,1,3,4,9,6,7].map(k=>setting(kinds[k],'',permission(k,origin))));layout()}
+ const fill=()=>{if(!isFile(t.url))out.replaceChildren(...[2,1,3,4,9,6,7].map(k=>setting(kinds[k],'',permission(k,origin))),...(state.hidden[host(t.url)]?[setting('Removed elements','',btn(`Show ${state.hidden[host(t.url)].length} again`,()=>{delete state.hidden[host(t.url)];sendHidden();save();fill()},'soft'))]:[]));layout()}
  show('ask',below(pill),h,note,out);showSites=fill;fill();send('sites',{id:engage().id})
 }
 function allSites(){
@@ -757,6 +949,8 @@ function settings(){
  node('h3','Search and tabs'),
  setting('Search engine','',pick(Object.entries(engines).map(([k,v])=>[k,v[0]]),state.engine,v=>state.engine=v,'Search engine')),
  setting('Put unused tabs to sleep','Frees memory. Sleeping tabs reload when opened. Tabs holding text you typed stay awake.',pick([[5,'After 5 minutes'],[15,'After 15 minutes'],[30,'After 30 minutes'],[60,'After 1 hour'],[1440,'After 1 day']],state.minutes,v=>state.minutes=+v,'Sleep after')),
+ setting('Archive unused tabs','Moves sleeping tabs you have not opened for a while to Library → Archive. Pinned tabs stay.',pick([[0,'Never'],[7,'After 1 week'],[14,'After 2 weeks'],[30,'After 1 month']],state.archiveDays,v=>state.archiveDays=+v,'Archive after')),
+ setting('Mini player','Keeps a playing video in a small window when you switch tabs.',choice(onOff,state.mini!==false,v=>{state.mini=v;save()})),
  node('h3','Default browser and updates'),...aboutRows(),
  setting('Check for updates automatically','Asks GitHub shortly after launch and once a day. Nothing installs until you choose Update.',choice([[false,'Off'],[true,'On']],state.updates!==false,v=>{state.updates=v;save()})),
  node('h3','Privacy and security'),
@@ -767,8 +961,13 @@ function settings(){
  setting('Cookies and site data','Signs you out of sites in the current tab’s container.',btn('Clear',()=>{if(!living.has(state.active)){toast('Open a page first');return}nav('clear')},'soft danger')),
  node('h3','Passwords'),
  setting('Offer to save passwords','Kept on this PC, encrypted for your Windows account, separately for each container.',choice(onOff,state.passwords!==false,prefs('passwords'))),
- setting('Saved passwords','',btn('View',logins,'soft')),
+ setting('Saved passwords','Windows asks for your PIN or password before one is copied.',btn('View',logins,'soft')),
  setting('Import passwords','In your old browser or password manager, export a CSV file and choose it here. Your tabs reload. Delete the file afterwards, because anyone can read it.',btn('Choose CSV file…',()=>send('pick',{what:'passwords',container:active().container}),'soft')),
+ node('h3','Agents'),
+ setting('Agents in this window','Lets Claude Code or Codex on this PC work in a marked tab with your sign-ins. SearchIt asks before each new site, and you can pause or stop the agent.',choice(onOff,!!state.agents,v=>{state.agents=v;sendAgents();save()})),
+ setting('Connect an agent','Copies the command that adds this window to Claude Code.',btn('Copy command',()=>copy(`claude mcp add --transport stdio searchit-window -- "${about.exe}" --mcp --window`,'Command copied'),'soft')),
+ ...(state.agentSites.length?[setting('Sites agents may always use',state.agentSites.join(', '),btn('Clear',e=>{state.agentSites=[];sendAgents();save();e.target.closest('.set').remove()},'soft'))]:[]),
+ setting('Agent tasks','Jobs an agent saved, to run with one click.',btn('View',showTasks,'soft')),
  node('h3','Import and export'),
  setting('Bookmarks and history','Reads the profile of another browser on this PC.',importRow),
  setting('Bookmark file','The HTML file that every browser can export and import.',btn('Import…',()=>send('pick',{what:'bookmarks'}),'soft'),btn('Export…',()=>send('pick',{what:'export',html:exportBookmarks()}),'soft')),
@@ -778,9 +977,10 @@ function menu(){
  const at=below($('menu'))
  const k=state.keys,z=node('div','','zoom'),url=active().url
  z.append(node('span','Zoom','grow'),iconBtn('min','Zoom out',()=>zoom(-1)),btn(Math.round((state.zoom[zoomKey(active())]||1)*100)+'%',()=>zoom(0),'now'),iconBtn('plus','Zoom in',()=>zoom(1)))
- list(at,['plus','New tab',actions.New,k.New],['box','New container tab',newContainer],['mask','New private window',actions.Private,k.Private],['undo','Reopen closed tab',reopen,k.Reopen],['folder','Open file',actions.Open,k.Open],'-',url&&z,url&&'-',
- ['split',secondary?'Close split view':'Split view',split,k.Split],['peek','Preview a page',actions.Glance,k.Glance],['pip','Picture in picture',()=>{if(living.has(state.active))nav('pip')}],['side',state.layout==='compact'?'Show sidebar':'Hide sidebar',actions.Compact,k.Compact],'-',
- ['star','Bookmarks',()=>library('bookmarks')],['clock','History',actions.History,k.History],['save','Downloads',actions.Downloads,k.Downloads],'-',url&&['code','Developer tools',()=>nav('tools')],['gear','Settings',settings])
+ const v=node('div','','zoom');v.append(node('span','Video speed','grow'),iconBtn('min','Slower',()=>nextRate(-1)),btn((active().rate||1)+'×',()=>rate(1),'pace'),iconBtn('plus','Faster',()=>nextRate(1)));v.children[2].style.width='56px'
+ list(at,['search','Command bar',actions.Command,k.Command],'-',['plus','New tab',actions.New,k.New],['box','New container tab',newContainer],['mask','New private window',actions.Private,k.Private],['undo','Reopen closed tab',reopen,k.Reopen],['folder','Open file',actions.Open,k.Open],'-',url&&z,url&&v,url&&'-',
+ ['split',secondary?'Close split view':'Split view',split,k.Split],['peek','Preview a page',actions.Glance,k.Glance],['pip','Picture in picture',()=>{if(living.has(state.active))nav('pip')}],url&&['zap','Remove an element',zap],['side',state.layout==='compact'?'Show sidebar':'Hide sidebar',actions.Compact,k.Compact],'-',
+ ['star','Bookmarks',()=>library('bookmarks')],['clock','History',actions.History,k.History],['save','Downloads',actions.Downloads,k.Downloads],['robot','Agent tasks',showTasks],'-',url&&['code','Developer tools',()=>nav('tools')],['gear','Settings',settings])
 }
 const sendPrefs=()=>send('prefs',{smartscreen:state.smartscreen,passwords:state.passwords})
 const sendKeys=()=>send('keys',{keys:[...Object.values(state.keys),...fixed]})
@@ -899,6 +1099,7 @@ window.receive=([type,i,value,flag,extra])=>{
  if(i)state={...state,...i,keys:{...defaults,...i.keys}}
  state.extension=flag
  for(const d of state.downloads){d.live=false;if(d.state==='active'||d.state==='paused')d.state='failed'}
+  sendHidden();if(!value)sendAgents();setTimeout(archiveUnused,3000);setInterval(archiveUnused,36e5)
  sendPrefs();send("consent",{enabled:!!state.extension})
  for(const t of state.tabs)t.ubo=false
  privateMode=value
@@ -909,6 +1110,9 @@ window.receive=([type,i,value,flag,extra])=>{
  prepareBlank(true)
  return
  }
+ if(type==='agent'){agentEvent(i);return}
+ if(type==='task'){taskEvent(i);return}
+ if(type==='tasks'){tasks=i;fillTasks();return}
  if(type==='about'){about=i;showAbout();return}
  if(type==='update'){
   const {install}=update;update=i
@@ -937,7 +1141,7 @@ window.receive=([type,i,value,flag,extra])=>{
  if(type==='reset'){restartPages();return}
  if(type==='imported'){toast(`Added ${i} passwords`+(value?`. ${value} were already saved`:'')+(flag?`. ${flag} entries are not for websites`:''),'View',logins);return}
  if(type==='logins'){if(!panel.hidden&&panel.dataset.view==='logins')showLogins(i);return}
- if(type==='secret'){copy(i,'Password copied');return}
+ if(type==='copied'){toast('Password copied');return}
  if(type==='sites'){sites=i;showSites?.();return}
  if(type==='transfer'){transfer(i);return}
  if(type==='close'){leave(()=>{flush();send('exit')});return}
@@ -945,6 +1149,13 @@ window.receive=([type,i,value,flag,extra])=>{
  if(!t)return
  if(type==='page'){
   if('cleared' in value){toast(value.cleared?'Cookies and site data cleared':'Could not clear site data. Try again.');return}
+  if('zap' in value){zapped(t,value.zap);return}
+  if('videos' in value){
+   if(!value.videos){toast('No video or sound on this page');return}
+   t.rate=value.rate;const e=panel.querySelector('.pace');if(!panel.hidden&&e)e.textContent=t.rate+'×';else toast('Speed '+t.rate+'×')
+   return
+  }
+  if(value.loading)t.rate=1
   if(value.crashed){
    for(const o of value.exited?state.tabs.filter(o=>living.has(o.id)):[t]){living.delete(o.id);o.crashed=true;o.loading=false}
    if(t===peek)peek=null
@@ -972,14 +1183,15 @@ window.receive=([type,i,value,flag,extra])=>{
   return
  }
  if(type==='idle'){if(unused(t)){hibernate(t);render()}return}
- if(type==='popup'){fresh(value,t.container);return}
+ if(type==='popup'){fresh(value,t.container);if(t.group)join(active(),t.group);return}
  if(type==='extension'){
    t.ubo=value
    if(t===active())toolbar()
    return
  }
  if(type==='title'){
-   if(!t.url||t.title===value)return
+   // An agent's tab gets its title before its first address.
+   if(!t.url&&(!t.agent||/^about:|^$/.test(value))||t.title===value)return
    t.title=value
    if(state.history[0]?.[1]===t.url)state.history[0]=[value,...state.history[0].slice(1)]
    updateRow(t)
@@ -996,7 +1208,7 @@ const autoCheck=()=>{if(!privateMode&&state.updates!==false&&!update.busy&&!upda
 setTimeout(autoCheck,10000);setInterval(autoCheck,864e5)
 // The choice happens in Windows Settings, so look again on return.
 onfocus=()=>{if(aboutOpen())send('about')}
-const unused=t=>t!==active()&&t.id!==secondary&&!t.audio&&living.has(t.id)&&Date.now()-t.used>state.minutes*60000
+const unused=t=>t!==active()&&!t.agent&&t.id!==secondary&&!t.audio&&living.has(t.id)&&Date.now()-t.used>state.minutes*60000
 // The page answers with 'idle' unless it holds typed text.
 const sleepUnused=()=>state.tabs.filter(unused).forEach(t=>send('sleep',{id:t.id}))
 setInterval(sleepUnused,30000)

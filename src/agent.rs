@@ -68,7 +68,19 @@ fn combine(all: Vec<(usize, Value)>, notes: Vec<String>, snapshot: bool) -> Resu
     })
 }
 /// The one control that an agent's words mean.
-fn choose(all: &[(usize, Value)], name: &str) -> Result<u64, String> {
+fn choose(all: &[(usize, Value)], name: &str, nth: Option<u64>) -> Result<u64, String> {
+    // A saved task remembers which of several equal names it used.
+    if let Some(nth) = nth {
+        for (_, v) in all {
+            let rows: Vec<Value> =
+                serde_json::from_str(&answer(v).unwrap_or_default()).unwrap_or_default();
+            let hit = rows.iter().filter(|h| h[3] == true).nth(nth as usize);
+            if let Some(id) = hit.and_then(|h| h[0].as_u64()) {
+                return Ok(id);
+            }
+        }
+        return Err(format!("No control named \"{name}\""));
+    }
     let mut hits: Vec<Value> = vec![];
     for (_, v) in all {
         if let Ok(Value::Array(rows)) = serde_json::from_str(&answer(v).unwrap_or_default()) {
@@ -196,6 +208,7 @@ fn act(
     frames: native::Frames,
     a: Value,
     keys: Option<Value>,
+    did: Rc<RefCell<Value>>,
     tx: Reply,
 ) -> Result<(), String> {
     let mut look = a.clone();
@@ -218,7 +231,7 @@ fn act(
                         _ => a["name"].as_str(),
                     };
                     if let Some(name) = name {
-                        a["ref"] = json!(choose(&all, name)?);
+                        a["ref"] = json!(choose(&all, name, a["nth"].as_u64())?);
                     }
                 }
                 let slot = (a["ref"].as_u64().unwrap_or(0) / FRAME) as usize;
@@ -228,6 +241,7 @@ fn act(
                 let next = view.clone();
                 let all_frames = frames.clone();
                 native::run(&view, &frames, slot, &source(&a, slot), move |v| {
+                    did.replace(v["who"].clone());
                     let fail = tx.clone();
                     let result = answer(&v).and_then(|s| {
                         if let Some(keys) = keys {
@@ -470,9 +484,11 @@ impl Agent {
             self.accept = a["accept"] == true;
             tab.notes.clear();
             tab.busy.borrow_mut().clear();
+            tab.did.take();
         }
         let v = &tab.view;
         match action {
+            "did" => ok(tab.did.borrow().to_string()),
             "settle" => {
                 if tab.loading {
                     return ok("loading".into());
@@ -523,7 +539,7 @@ impl Agent {
                     )?),
                     _ => None,
                 };
-                act(v.clone(), tab.frames.clone(), a, keys, tx)
+                act(v.clone(), tab.frames.clone(), a, keys, tab.did.clone(), tx)
             }
             "new" | "open" => {
                 let url = a["url"].as_str().unwrap();
@@ -647,16 +663,20 @@ fn keys_and_names() {
         [1, "1 link Buy", "a", false],
         [2, "2 link Buy it", "b", false]
     ]));
-    assert!(choose(&two, "buy").unwrap_err().contains("2 link Buy it"));
+    assert!(
+        choose(&two, "buy", None)
+            .unwrap_err()
+            .contains("2 link Buy it")
+    );
     let same = page(json!([
         [1, "1 link Buy", "a", false],
         [2, "2 link Buy it", "a", false]
     ]));
-    assert_eq!(choose(&same, "buy"), Ok(1));
+    assert_eq!(choose(&same, "buy", None), Ok(1));
     let exact = page(json!([
         [1, "1 link Buy it", "a", false],
         [2, "2 link Buy", "b", true]
     ]));
-    assert_eq!(choose(&exact, "buy"), Ok(2));
-    assert!(choose(&page(json!([])), "buy").is_err());
+    assert_eq!(choose(&exact, "buy", None), Ok(2));
+    assert!(choose(&page(json!([])), "buy", None).is_err());
 }

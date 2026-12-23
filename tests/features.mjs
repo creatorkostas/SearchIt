@@ -34,7 +34,9 @@ async function main(){
   await j('zoom(0)')
   // Sound needs a click or a site permission.
   const sound=`new AudioContext().state`
+  await j(`state.hidden['127.0.0.1']=['.zap'];sendHidden()`)
   await j(`open('${u}sound')`);await until('sound page',()=>j(`active().title==='/sound'&&!active().loading`));ok('sound blocked',await page.js(sound)==='suspended',await page.js(sound))
+  ok('removed before any click',await page.js(`getComputedStyle(document.querySelector('.zap')).display`)==='none');await j('state.hidden={};sendHidden()')
   // Permissions
   await j('siteInfo()');await until('permission rows',()=>j(`panel.querySelectorAll('select').length===7`))
   await j(`(()=>{const e=panel.querySelector('select');e.value=1;e.onchange()})()`);await until('permission saved',()=>j(`sites.length===1&&sites[0][0]===2&&sites[0][2]===1`))
@@ -67,7 +69,8 @@ async function main(){
    for(const type of ['mousePressed','mouseReleased'])await p.cdp('Input.dispatchMouseEvent',{type,x:600,y:400,button:'left',clickCount:1})
    await until('password filled',async()=>await p.js(`a.value+b.value`)==='kostass3,cret-π')
    await j('logins()');await until('password listed',()=>j(`panel.textContent.includes('kostas')`))
-   await j(`window.copied='';copy=t=>copied=t;panel.querySelector('[title="Copy password"]').click()`);await until('password shown',()=>j(`copied==='s3,cret-π'`))
+   await j(`window.got=[];window.was=receive;receive=v=>{got.push(v);was(v)};send('reveal',{container:'default',row:1,test:false})`);await until('refused without confirmation',()=>j(`$('toast').textContent.includes('did not confirm')&&!JSON.stringify(got).includes('cret')`))
+   await j(`send('reveal',{container:'default',row:1,test:true})`);await until('password copied once confirmed',()=>j(`$('toast').textContent==='Password copied'&&got.some(v=>v[0]==='copied'&&v[1]==='s3,cret-π')`))
    await j(`send('forget',{container:'default',row:1});send('logins',{container:'default'})`);await until('password removed',()=>j(`panel.textContent.includes('No saved passwords')`),120)
   }
   // Unused tabs sleep, except when they hold typed text

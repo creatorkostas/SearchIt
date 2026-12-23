@@ -8,7 +8,10 @@ mod import;
 mod mcp;
 mod native;
 mod passwords;
+mod tasks;
+mod unlock;
 mod update;
+mod window;
 use mcp::{Event as Cmd, Reply};
 use serde_json::{Value, json};
 use std::{
@@ -87,6 +90,8 @@ struct Tab {
     busy: native::Busy,
     /// What happened during an agent's action, such as a dialog or a blocked popup.
     notes: Vec<String>,
+    /// The control an agent used last, for saved tasks.
+    did: Rc<RefCell<Value>>,
     loading: bool,
     url: String,
     pending: Option<Reply>,
@@ -306,14 +311,7 @@ impl Browser {
         let log = native::Log::default();
         let busy = native::Busy::default();
         let frames = native::watch_frames(&view).map_err(|e| e.to_string())?;
-        if agent {
-            native::watch_navigation(&view, id, self.proxy.clone()).map_err(|e| e.to_string())?;
-            let proxy = self.proxy.clone();
-            native::observe(&view, log.clone(), busy.clone(), move |v| {
-                let _ = proxy.send_event(Cmd::Dialog(id, v));
-            })
-            .map_err(|e| e.to_string())?;
-        } else {
+        if !agent {
             native::keys(&view, self.proxy.clone()).map_err(|e| e.to_string())?;
             native::watch_page(&view, id, self.proxy.clone()).map_err(|e| e.to_string())?;
             native::watch_downloads(&view, id, self.proxy.clone()).map_err(|e| e.to_string())?;
@@ -352,6 +350,7 @@ impl Browser {
                 frames,
                 busy,
                 notes: vec![],
+                did: Rc::default(),
                 loading: false,
                 url: String::new(),
                 pending: None,
@@ -367,6 +366,36 @@ impl Browser {
                 prepared: false,
             },
         );
+        if agent {
+            self.watch(id).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+    /// Reports what a page does to the agent that works in it.
+    fn watch(&self, id: u64) -> windows_core::Result<()> {
+        let Some(t) = self.tabs.get(&id) else {
+            return Ok(());
+        };
+        native::watch_navigation(&t.view, id, self.proxy.clone())?;
+        let proxy = self.proxy.clone();
+        native::observe(&t.view, t.log.clone(), t.busy.clone(), move |v| {
+            let _ = proxy.send_event(Cmd::Dialog(id, v));
+        })
+    }
+    /// Copies a saved password once Windows confirmed the user. The interface never sees it.
+    fn copy_password(&self, a: &Value, sure: bool) -> Result<(), String> {
+        if !sure {
+            return Err("Password not copied. Windows did not confirm it was you".into());
+        }
+        let secret = passwords::reveal(&self.profile(a)?, a["row"].as_i64().unwrap_or(0))?;
+        // Tests must not replace what the user has on the clipboard.
+        #[cfg(debug_assertions)]
+        if a["test"] == true {
+            self.emit(json!(["copied", secret]));
+            return Ok(());
+        }
+        native::copy_text(self.window.hwnd(), &secret).map_err(|e| e.to_string())?;
+        self.emit(json!(["copied"]));
         Ok(())
     }
     /// Finishes what the interface asked for once a file is chosen.
@@ -437,6 +466,12 @@ impl Browser {
                     self.ubo = enabled;
                 }
             }
+            "hidden" => {
+                native::set_hidden(a["sites"].clone());
+                for t in self.tabs.values() {
+                    let _ = native::hide_removed(&wry::WebViewExtWindows::webview(&*t.view));
+                }
+            }
             "keys" => {
                 *shortcuts().borrow_mut() = a["keys"]
                     .as_array()
@@ -464,7 +499,7 @@ impl Browser {
             }
             "about" => self.emit(json!([
                 "about",
-                {"version":env!("CARGO_PKG_VERSION"),"default":native::is_default_browser()}
+                {"version":env!("CARGO_PKG_VERSION"),"default":native::is_default_browser(),"exe":std::env::current_exe().unwrap_or_default()}
             ])),
             "default" => {
                 native::register().map_err(|e| e.to_string())?;
@@ -503,8 +538,15 @@ impl Browser {
                 self.emit(json!(["logins", rows]));
             }
             "reveal" => {
-                let secret = passwords::reveal(&self.profile(&a)?, a["row"].as_i64().unwrap_or(0))?;
-                self.emit(json!(["secret", secret]));
+                let proxy = self.proxy.clone();
+                #[cfg(debug_assertions)]
+                if let Some(sure) = a["test"].as_bool() {
+                    let _ = proxy.send_event(Cmd::Unlocked(a, sure));
+                    return Ok(());
+                }
+                unlock::ask(self.window.hwnd(), move |sure| {
+                    let _ = proxy.send_event(Cmd::Unlocked(a, sure));
+                });
             }
             "forget" => {
                 let (dir, row) = (self.profile(&a)?, a["row"].as_i64().unwrap_or(0));
@@ -665,6 +707,39 @@ impl Browser {
                                 },
                             )?;
                         }
+                        "zap" => {
+                            let _ = t.view.focus();
+                            let proxy = self.proxy.clone();
+                            native::cdp(
+                                &t.view,
+                                "Runtime.evaluate",
+                                json!({"expression":include_str!("zap.js"),"awaitPromise":true,"returnByValue":true}),
+                                move |r| {
+                                    let found = r.map(|r| r["result"]["value"].clone());
+                                    let _ = proxy.send_event(Cmd::Page(id, json!({"zap":found.unwrap_or_default()})));
+                                },
+                            )
+                            .map_err(|e| e.to_string())?;
+                        }
+                        "rate" => {
+                            let rate = a["rate"].as_f64().unwrap_or(1.).clamp(0.25, 4.);
+                            let script = format!("{}({rate})", include_str!("video.js").trim_end());
+                            let proxy = self.proxy.clone();
+                            native::run_all(&t.view, &t.frames, |_| script.clone(), move |all| {
+                                let found: u64 = all.iter().filter_map(|(_, n)| n.as_u64()).sum();
+                                let _ = proxy.send_event(Cmd::Page(id, json!({"rate":rate,"videos":found})));
+                            })?;
+                        }
+                        // The small window follows the video of the tab the user left.
+                        "mini" => {
+                            let script = if a["on"] == true {
+                                "(()=>{const v=[...document.querySelectorAll('video')].find(v=>!v.paused&&!v.muted&&v.videoWidth);if(v&&!document.pictureInPictureElement)v.requestPictureInPicture().catch(()=>{})})()"
+                            } else {
+                                "document.pictureInPictureElement&&document.exitPictureInPicture()"
+                            };
+                            native::cdp(&t.view, "Runtime.evaluate", json!({"expression":script,"userGesture":true}), |_| {})
+                                .map_err(|e| e.to_string())?;
+                        }
                         "clear" => {
                             let proxy = self.proxy.clone();
                             native::clear_data(&t.view, move |ok| {
@@ -773,6 +848,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         None
     };
     let benchmark = cfg!(feature = "desktop-bench") && flag("--desktop-youtube") && !agent;
+    if agent && flag("--window") {
+        let profile = opt("--profile").unwrap_or("default".into());
+        if !safe_name(&profile) {
+            return Err("Use a simple profile name".into());
+        }
+        let home = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("No profile folder")?);
+        let root = home.join("SearchIt").join(format!("Desktop-{profile}"));
+        let link = mcp::Link::Far(RefCell::new(window::Client::new(root)));
+        mcp::serve(link, opt("--idle").unwrap_or("0".into()).parse()?);
+        return Ok(());
+    }
     let profile = if benchmark && !flag("--profile") {
         Some(format!(
             "Perf{}-{}",
@@ -951,6 +1037,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         parked: vec![],
         warm,
     };
+    let mut desk = window::Desk::new(agent::Agent {
+        active: 0,
+        next: 0,
+        shown: false,
+        accept: false,
+        uploads: None,
+        max: 1,
+    });
     let mut session = agent::Agent {
         active: 1,
         next: 1,
@@ -961,7 +1055,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     if agent {
         let idle = opt("--idle").unwrap_or("900".into()).parse()?;
-        std::thread::spawn(move || mcp::serve(proxy, idle));
+        std::thread::spawn(move || mcp::serve(mcp::Link::Own(proxy), idle));
     } else if let Some(b) = &app.bar {
         let size = app
             .window
@@ -1039,7 +1133,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             Event::WindowEvent {
                 event: WindowEvent::Resized(size),
                 ..
-            } => {
+                // Minimizing reports a sliver; pages keep their size, so agents can go on working.
+            } if !app.window.is_minimized() => {
                 let size = size.to_logical::<f64>(app.window.scale_factor());
                 if let Some(b) = &app.bar {
                     let _ = b.set_bounds(bounds(0., 0., size.width, size.height));
@@ -1098,7 +1193,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             return;
                         }
                     }
-                    if let Err(e) = app.ui(&s) {
+                    let m: Value = serde_json::from_str(&s).unwrap_or_default();
+                    let done = if m["op"].as_str().is_some_and(|s| s.starts_with("agent")) {
+                        desk.ui(&mut app, &m)
+                    } else {
+                        app.ui(&s)
+                    };
+                    if let Err(e) = done {
                         app.emit(json!(["error", e]));
                     }
                 }
@@ -1209,11 +1310,25 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 format!("new tab not opened, use open {short}")
                             });
                         }
+                    } else if desk.owns(i) {
+                        if let Some(t) = app.tabs.get_mut(&i) {
+                            let short: String = s.chars().take(200).collect();
+                            t.notes
+                                .push(format!("new tab not opened, use open {short}"));
+                        }
                     } else {
                         app.emit(json!(["popup", i, s]));
                     }
                 }
-                Cmd::Dialog(i, v) => session.dialog(&mut app, i, &v),
+                Cmd::Dialog(i, v) if agent => session.dialog(&mut app, i, &v),
+                Cmd::Dialog(i, v) => {
+                    if desk.owns(i) {
+                        desk.session.dialog(&mut app, i, &v)
+                    }
+                }
+                Cmd::Window(a, tx) => desk.call(&mut app, a, tx),
+                Cmd::AgentGone => desk.gone(&mut app),
+                Cmd::Task(v) => app.emit(json!(["task", v])),
                 Cmd::Idle(i) => app.emit(json!(["idle", i])),
                 Cmd::Page(i, v) => {
                     if v["exited"] == true {
@@ -1231,6 +1346,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Cmd::Sites(v) => app.emit(json!(["sites", v])),
                 Cmd::Picked(a, path) => {
                     if let Err(e) = app.picked(&a, &path) {
+                        app.emit(json!(["error", e]));
+                    }
+                }
+                Cmd::Unlocked(a, sure) => {
+                    if let Err(e) = app.copy_password(&a, sure) {
                         app.emit(json!(["error", e]));
                     }
                 }

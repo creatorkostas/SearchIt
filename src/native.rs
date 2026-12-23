@@ -35,6 +35,18 @@ pub fn cdp(
         )
     }
 }
+/// Runs a script of SearchIt's own. ExecuteScript would count as a click by the user, which lets
+/// the page play sound and open windows.
+pub fn quiet(core: &ICoreWebView2, script: &str) -> windows_core::Result<()> {
+    let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
+    unsafe {
+        core.CallDevToolsProtocolMethod(
+            &HSTRING::from("Runtime.evaluate"),
+            &HSTRING::from(json!({"expression":script}).to_string()),
+            &done,
+        )
+    }
+}
 /// The frames of a page in order of creation. Slot 0 stands for the page itself.
 pub type Frames = Rc<RefCell<Vec<ICoreWebView2Frame2>>>;
 fn add_frame(frames: &Frames, frame: ICoreWebView2Frame) -> windows_core::Result<()> {
@@ -709,6 +721,39 @@ pub fn clear_data(view: &WebView, done: impl FnOnce(bool) + 'static) -> windows_
     }
 }
 
+thread_local! {
+    /// Selectors the user hid, by site.
+    static HIDDEN: RefCell<Value> = RefCell::default();
+}
+pub fn set_hidden(sites: Value) {
+    HIDDEN.set(sites);
+}
+/// Hides what the user removed from this site. A style sheet object also works where a page
+/// forbids inline styles.
+pub fn hide_removed(view: &ICoreWebView2) -> windows_core::Result<()> {
+    let mut raw = PWSTR::null();
+    unsafe { view.Source(&mut raw)? };
+    let url = url::Url::parse(&take_pwstr(raw)).ok();
+    let host = url.as_ref().and_then(|u| u.host_str()).unwrap_or("");
+    let host = host.strip_prefix("www.").unwrap_or(host);
+    let css: String = HIDDEN.with_borrow(|all| {
+        all[host]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s.as_str())
+            .filter(|s| !s.contains(['{', '}']))
+            .map(|s| format!("{s}{{display:none!important}}"))
+            .collect()
+    });
+    let script = format!(
+        "(h=>{{if(location.hostname.replace(/^www\\./,'')!==h)return;const k=Symbol.for('searchit.hidden');if(!document[k]){{if(!{css})return;document.adoptedStyleSheets.push(document[k]=new CSSStyleSheet())}}document[k].replaceSync({css})}})({})",
+        json!(host),
+        css = json!(css)
+    );
+    quiet(view, &script)
+}
+
 // Everything the address bar and tab strip show about a live page.
 pub fn watch_page(
     view: &WebView,
@@ -742,6 +787,12 @@ pub fn watch_page(
         )?;
         core.add_SourceChanged(
             &SourceChangedEventHandler::create(Box::new(move |core, _| moved(core))),
+            &mut token,
+        )?;
+        core.add_ContentLoading(
+            &ContentLoadingEventHandler::create(Box::new(move |core, _| {
+                core.map_or(Ok(()), |core| hide_removed(&core))
+            })),
             &mut token,
         )?;
         let tell = send.clone();
@@ -1248,5 +1299,33 @@ pub fn watch_downloads(
                 })),
                 &mut token,
             )
+    }
+}
+pub fn copy_text(owner: isize, text: &str) -> windows_core::Result<()> {
+    use windows::Win32::{
+        Foundation::{GlobalFree, HANDLE, HWND},
+        System::{DataExchange::*, Memory::*},
+    };
+    const UNICODE_TEXT: u32 = 13;
+    let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    unsafe {
+        OpenClipboard(Some(HWND(owner as _)))?;
+        let put = || {
+            EmptyClipboard()?;
+            let memory = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2)?;
+            let to = GlobalLock(memory) as *mut u16;
+            if to.is_null() {
+                return Err(windows_core::Error::from_thread());
+            }
+            std::ptr::copy_nonoverlapping(wide.as_ptr(), to, wide.len());
+            let _ = GlobalUnlock(memory);
+            // Windows owns the memory once this succeeds.
+            SetClipboardData(UNICODE_TEXT, Some(HANDLE(memory.0)))
+                .map(drop)
+                .inspect_err(|_| drop(GlobalFree(Some(memory))))
+        };
+        let result = put();
+        let _ = CloseClipboard();
+        result
     }
 }
