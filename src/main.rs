@@ -4,6 +4,7 @@ mod agent;
 #[cfg(feature = "desktop-bench")]
 mod bench;
 mod block;
+mod debug;
 mod import;
 mod lists;
 mod mcp;
@@ -11,6 +12,7 @@ mod native;
 mod passwords;
 mod record;
 mod secure;
+mod servo;
 mod tasks;
 mod unlock;
 mod update;
@@ -147,6 +149,9 @@ struct Browser {
     /// Closed tabs that stay until their downloads finish.
     parked: Vec<Tab>,
     recording: Option<record::Recording>,
+    servo: servo::Servo,
+    /// Whether every filter list blocks, or only the basic ones.
+    full: bool,
     /// The page folder being opened ahead of time, until the first real page takes over.
     warm: Option<(PathBuf, Rc<std::cell::RefCell<native::Warm>>)>,
 }
@@ -170,6 +175,7 @@ impl Browser {
         result
     }
     fn emit(&self, v: Value) {
+        debug::see(&v, v[1].as_u64().is_some_and(|id| self.servo.has(id)));
         if let Some(b) = &self.bar {
             let _ = b.evaluate_script(&format!("window.receive?.({v})"));
         }
@@ -464,11 +470,124 @@ impl Browser {
         }
         Ok(())
     }
+    /// The folder and options of the Servo program of a container.
+    fn servo_start(&self, container: &str) -> (PathBuf, &'static [&'static str]) {
+        let flags: &[&str] = match (self.private, self.full) {
+            (false, true) => &[],
+            (false, false) => &["--basic"],
+            (true, true) => &["--private"],
+            (true, false) => &["--private", "--basic"],
+        };
+        (self.root.join(format!("servo-{container}")), flags)
+    }
+    fn place_servo(&mut self, id: u64, r: &Value) -> Result<(), String> {
+        let url = r["url"]
+            .as_str()
+            .filter(|s| web_url(s))
+            .ok_or("Invalid URL")?;
+        let name = r["container"].as_str().unwrap_or("default");
+        let name = Some(name)
+            .filter(|s| safe_name(s))
+            .ok_or("Invalid container")?;
+        let scale = self.window.scale_factor();
+        let place = ["x", "y", "w", "h"]
+            .map(|k| (r[k].as_f64().unwrap_or_default() * scale).round() as i32);
+        let (folder, flags) = self.servo_start(name);
+        if !self.servo.has(id) {
+            self.emit(json!(["page", id, {"loading":true}]));
+        }
+        self.servo
+            .place(id, url, name, place, (&folder, flags), &self.proxy)
+    }
+    /// Handles what the interface asks of a page Servo shows. Returns whether that was all.
+    fn ui_servo(&mut self, id: u64, op: &str, a: &Value) -> Result<bool, String> {
+        match op {
+            "open" if !web_url(a["url"].as_str().unwrap_or("")) => {}
+            "open" | "back" | "forward" | "reload" | "stop" | "zoom" | "sleep" => {
+                self.servo.tell(id, a.clone())
+            }
+            "page" => self.servo.tell(id, json!({"op":"focus"})),
+            "find" | "print" | "reader" | "zap" | "rate" | "pip" | "tools" | "mute" | "ubo" => {
+                self.emit(json!(["page", id, {"needs":"This"}]))
+            }
+            // These settings and data belong to WebView2, so a hidden page of it has to help.
+            "clear" | "sites" | "permit" => {
+                if !self.tabs.contains_key(&id) {
+                    let name = self.servo.container(id).unwrap_or("default").to_owned();
+                    self.create(id, &name, "")?;
+                    if let Some(t) = self.tabs.get_mut(&id) {
+                        t.prepared = true;
+                    }
+                }
+                return Ok(false);
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+    /// Passes on what a Servo program reports.
+    fn served(&mut self, run: u64, container: &str, mut v: Value) {
+        if !self.servo.current(run, container) {
+            return;
+        }
+        if !v["log"].is_null() {
+            let mut entry = v["log"].take();
+            if !entry["speed"].is_null() {
+                entry["speed"]["process"] = self.servo.used(container);
+            }
+            debug::servo(v["id"].as_u64().unwrap_or(0), entry);
+            return;
+        }
+        if v["gone"] == true {
+            debug::write(json!({"servo_ended":v["code"]}));
+            // Only a page the user was looking at can be blamed.
+            for (id, shown) in self.servo.gone(container) {
+                self.emit(json!(["page", id, {"broken":"crash","done":shown}]));
+            }
+            return;
+        }
+        let id = v["id"].as_u64().unwrap_or(0);
+        if !self.servo.has(id) {
+            return;
+        }
+        if let Some(o) = v.as_object_mut() {
+            o.remove("id");
+        }
+        if !v["key"].is_null() {
+            self.emit(json!(["key", v["key"]]));
+        } else if !v["title"].is_null() {
+            self.emit(json!(["title", id, v["title"]]));
+        } else if !v["popup"].is_null() {
+            let url = v["popup"].as_str().unwrap_or("");
+            if web_url(url) && !block::popup(url, "") {
+                self.emit(json!(["popup", id, url]));
+            }
+        } else if !v["idle"].is_null() {
+            self.emit(json!(["idle", id]));
+        } else if !v["loaded"].is_null() {
+            self.emit(json!(["page", id, {"loading":false}]));
+            self.emit(json!(["loaded", id, v["loaded"]]));
+        } else {
+            self.emit(json!(["page", id, v]));
+        }
+    }
     fn ui(&mut self, s: &str) -> Result<(), String> {
         let a: Value = serde_json::from_str(s).map_err(|e| e.to_string())?;
         let id = a["id"].as_u64().unwrap_or(0);
         let op = a["op"].as_str().unwrap_or("");
         let path = self.root.join("session.json");
+        if self.servo.has(id) && self.ui_servo(id, op, &a)? {
+            return Ok(());
+        }
+        if op == "clear" {
+            if a["history"] == true {
+                debug::erase(&self.root);
+            }
+            let name = a["container"].as_str().filter(|s| safe_name(s));
+            let name = name.ok_or("Invalid container")?;
+            let (folder, flags) = self.servo_start(name);
+            self.servo.erase(name, &a, &folder, flags, &self.proxy)?;
+        }
         match op {
             "ready" => {
                 let saved = if self.private {
@@ -485,7 +604,7 @@ impl Browser {
                     }
                     state.flatten()
                 };
-                self.emit(json!(["init", saved, self.private, self.ubo, start_page(), self.site]));
+                self.emit(json!(["init", saved, self.private, self.ubo, start_page(), self.site, servo::installed()]));
                 self.window
                     .set_visible(!std::env::args().any(|a| a == "--test-ui"));
             }
@@ -510,14 +629,17 @@ impl Browser {
                 }
             }
             // Sites the user switched blocking off for.
-            "pause" => block::pause(
+            "pause" => {
+                self.servo.tell_all("pause", a.clone());
+                block::pause(
                 a["sites"]
                     .as_array()
                     .into_iter()
                     .flatten()
                     .filter_map(|s| s.as_str().map(String::from))
                     .collect(),
-            ),
+                );
+            }
             "lists" => {
                 let proxy = self.proxy.clone();
                 std::thread::spawn(move || {
@@ -526,6 +648,7 @@ impl Browser {
                     }
                 });
             }
+            "debug-file" => native::reveal(&debug::file(&self.root).to_string_lossy())?,
             "insecure" => secure::allow(a["host"].as_str().unwrap_or("")),
             "record" => {
                 self.recording = None;
@@ -548,6 +671,7 @@ impl Browser {
                 self.emit(json!(["recorded", a["name"]]));
             }
             "keys" => {
+                self.servo.tell_all("keys", a.clone());
                 *shortcuts().borrow_mut() = a["keys"]
                     .as_array()
                     .into_iter()
@@ -568,6 +692,8 @@ impl Browser {
             }
             "theme" => {
                 self.dark = a["dark"].as_bool();
+                let dark = self.dark.unwrap_or(self.window.theme() == tao::window::Theme::Dark);
+                self.servo.tell_all("dark", json!({"op":"dark","dark":dark}));
                 for t in self.tabs.values() {
                     native::color_scheme(&t.view, self.dark);
                 }
@@ -583,10 +709,15 @@ impl Browser {
             "prefs" => {
                 self.smartscreen = a["smartscreen"] != false;
                 self.passwords = a["passwords"] != false;
+                let keep = a["debug"] != false && !self.private;
+                debug::set(keep, &self.root);
+                self.servo.tell_all("debug", json!({"op":"debug","on":keep}));
                 secure::set(a["encrypt"] != false);
                 // Pages get their filters when they are made.
-                if block::set_full(a["full"] != false) {
+                self.full = a["full"] != false;
+                if block::set_full(self.full) {
                     self.tabs.clear();
+                    self.servo.clear();
                 }
                 for t in self.tabs.values() {
                     native::protect(&t.view, self.smartscreen, self.passwords && !self.private)
@@ -692,6 +823,15 @@ impl Browser {
                     }
                 }
             }
+            "warm" => {
+                let name = a["container"].as_str().filter(|s| safe_name(s));
+                let name = name.ok_or("Invalid container")?;
+                let (folder, flags) = self.servo_start(name);
+                self.servo
+                    .warm(name, self.window.hwnd(), &folder, flags, &self.proxy)?;
+            }
+            // Nobody uses Servo any more, so its programs end.
+            "cool" => self.servo.clear(),
             "discard" => {
                 if self.tabs.get(&id).is_some_and(|t| t.prepared) {
                     self.tabs.remove(&id);
@@ -699,6 +839,7 @@ impl Browser {
             }
             "layout" => {
                 let visible = a["visible"].as_array().ok_or("Missing layout")?;
+                self.servo.hide();
                 for (i, t) in &mut self.tabs {
                     if t.geometry.is_some() && !visible.iter().any(|r| r["id"] == *i) {
                         t.geometry = None;
@@ -708,6 +849,13 @@ impl Browser {
                 }
                 for r in visible {
                     let i = r["id"].as_u64().ok_or("Missing id")?;
+                    if r["servo"] == true {
+                        if self.tabs.get(&i).is_some_and(|t| t.prepared) {
+                            self.tabs.remove(&i);
+                        }
+                        self.place_servo(i, r)?;
+                        continue;
+                    }
                     if !self.tabs.contains_key(&i) {
                         let url = r["url"].as_str().unwrap_or("");
                         self.create(
@@ -743,8 +891,10 @@ impl Browser {
                     native::raise(b);
                     native::shape(b, self.window.scale_factor(), &a);
                 }
+                self.servo.arrange(self.window.hwnd());
             }
             "drop" => {
+                self.servo.close(id);
                 if let Some(t) = self.tabs.remove(&id)
                     && native::downloading(Some(id))
                 {
@@ -848,6 +998,13 @@ impl Browser {
                                 let found: u64 = all.iter().filter_map(|(_, n)| n.as_u64()).sum();
                                 let _ = proxy.send_event(Cmd::Page(id, json!({"rate":rate,"videos":found})));
                             })?;
+                        }
+                        // The page may add its video a little later.
+                        "seek" => {
+                            let at = a["at"].as_f64().unwrap_or(0.);
+                            let script = format!("(()=>{{let n=0;const timer=setInterval(()=>{{const v=[...document.querySelectorAll('video,audio')].sort((a,b)=>b.clientWidth*b.clientHeight-a.clientWidth*a.clientHeight)[0];if(v?.readyState){{v.currentTime={at};v.play().catch(()=>{{}})}}if(v?.readyState||++n>40)clearInterval(timer)}},250)}})()");
+                            native::cdp(&t.view, "Runtime.evaluate", json!({"expression":script,"userGesture":true}), |_| {})
+                                .map_err(|e| e.to_string())?;
                         }
                         // The small window follows the video of the tab the user left.
                         "mini" => {
@@ -1079,6 +1236,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         block::prepare();
     }
     let site = ubo || !agent && !private && (had("extension") || had("site"));
+    let mut servo = servo::Servo::default();
     let warm = if agent || private || test_port.is_some() {
         None
     } else {
@@ -1090,10 +1248,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .and_then(|t| t["container"].as_str())
             .filter(|s| safe_name(s))
             .unwrap_or("default");
-        let dir = page_folder(&root, site, container);
-        native::warm(window.hwnd(), &dir, PAGE_ARGS, site)
-            .ok()
-            .map(|w| (dir, w))
+        if saved["web"] == "servo" && servo::installed() {
+            let folder = root.join(format!("servo-{container}"));
+            let flags: &[&str] = if saved["full"] == false {
+                &["--basic"]
+            } else {
+                &[]
+            };
+            let _ = servo.warm(container, window.hwnd(), &folder, flags, &proxy);
+            None
+        } else {
+            let dir = page_folder(&root, site, container);
+            native::warm(window.hwnd(), &dir, PAGE_ARGS, site)
+                .ok()
+                .map(|w| (dir, w))
+        }
     };
     let bar = if agent {
         None
@@ -1164,6 +1333,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         passwords: true,
         parked: vec![],
         recording: None,
+        servo,
+        full: true,
         warm,
     };
     let mut desk = window::Desk::new(agent::Agent {
@@ -1191,6 +1362,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .inner_size()
             .to_logical::<f64>(app.window.scale_factor());
         b.set_bounds(bounds(0., 0., size.width, size.height))?;
+        app.servo.above = native::hwnd(b).ok();
     }
     use std::time::{Duration, Instant};
     #[cfg(feature = "desktop-bench")]
@@ -1486,7 +1658,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Cmd::AgentGone => desk.gone(&mut app),
                 Cmd::Task(v) => app.emit(json!(["task", v])),
                 Cmd::Idle(i) => app.emit(json!(["idle", i])),
+                Cmd::Servo(run, container, v) => app.served(run, &container, v),
                 Cmd::Page(i, v) => {
+                    // It only helped to clear the data of a page Servo shows.
+                    if !v["cleared"].is_null() && app.servo.has(i) {
+                        app.tabs.remove(&i);
+                    }
                     if v["exited"] == true {
                         app.tabs.clear();
                     }

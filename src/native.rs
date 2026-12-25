@@ -670,7 +670,7 @@ pub fn wait_for_filters(
     )
 }
 
-fn hwnd(view: &WebView) -> windows_core::Result<windows::Win32::Foundation::HWND> {
+pub fn hwnd(view: &WebView) -> windows_core::Result<windows::Win32::Foundation::HWND> {
     let mut hwnd = Default::default();
     unsafe { view.controller().ParentWindow(&mut hwnd)? };
     Ok(hwnd)
@@ -1043,6 +1043,28 @@ pub fn alert(text: &str) {
             MB_OK | MB_ICONERROR,
         );
     }
+}
+
+/// Memory and processor time of a process so far.
+pub fn used(pid: u32) -> Value {
+    use windows::Win32::{
+        Foundation::{CloseHandle, FILETIME},
+        System::{ProcessStatus::*, Threading::*},
+    };
+    let mut memory = PROCESS_MEMORY_COUNTERS::default();
+    let [mut kernel, mut user, mut start, mut end] = [FILETIME::default(); 4];
+    unsafe {
+        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return Value::Null;
+        };
+        let size = size_of_val(&memory) as u32;
+        let _ = GetProcessMemoryInfo(process, &mut memory, size);
+        let _ = GetProcessTimes(process, &mut start, &mut end, &mut kernel, &mut user);
+        let _ = CloseHandle(process);
+    }
+    let time =
+        |t: FILETIME| (u64::from(t.dwHighDateTime) << 32 | u64::from(t.dwLowDateTime)) / 10_000;
+    json!({"mb":memory.PagefileUsage / 1_048_576,"cpu_ms":time(kernel) + time(user)})
 }
 
 /// Waits for the process that started this one to exit after an update.

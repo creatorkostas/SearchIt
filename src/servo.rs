@@ -1,0 +1,252 @@
+//! Pages shown by Servo. They live in a separate program, one per container, so a crash there
+//! leaves SearchIt running. Its window is a child of ours and shows all its visible pages.
+use crate::Cmd;
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    io::{BufRead, BufReader, Write},
+    os::windows::process::CommandExt,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::mpsc,
+    time::Instant,
+};
+use tao::event_loop::EventLoopProxy;
+use windows::Win32::Foundation::HWND;
+
+struct Page {
+    container: String,
+    /// The address of a page its program does not know yet.
+    url: Option<String>,
+    /// Its place in the window, while it is visible.
+    place: Option<[i32; 4]>,
+}
+struct Link {
+    /// Numbers the programs, so the last words of an old one are not taken for the new one's.
+    run: u64,
+    orders: mpsc::Sender<Value>,
+    /// The last layout it got.
+    layout: Value,
+    process: u32,
+}
+#[derive(Default)]
+pub struct Servo {
+    /// What to send each running program. Dropping it ends the program.
+    links: HashMap<String, Link>,
+    started: u64,
+    pages: HashMap<u64, Page>,
+    /// What every new program has to know first.
+    basics: HashMap<&'static str, Value>,
+    /// The window of the interface, which lies above every page.
+    pub above: Option<HWND>,
+}
+fn program() -> Option<PathBuf> {
+    let path = crate::lists::beside_exe()?.join("searchit-servo.exe");
+    path.is_file().then_some(path)
+}
+pub fn installed() -> bool {
+    program().is_some()
+}
+impl Servo {
+    pub fn has(&self, id: u64) -> bool {
+        self.pages.contains_key(&id)
+    }
+    pub fn container(&self, id: u64) -> Option<&str> {
+        self.pages.get(&id).map(|p| p.container.as_str())
+    }
+    pub fn clear(&mut self) {
+        self.pages.clear();
+        self.links.clear();
+    }
+    /// Something every program should know, now and when it starts.
+    pub fn tell_all(&mut self, op: &'static str, a: Value) {
+        for link in self.links.values() {
+            let _ = link.orders.send(a.clone());
+        }
+        self.basics.insert(op, a);
+    }
+    pub fn tell(&self, id: u64, mut a: Value) {
+        if let Some(link) = self
+            .pages
+            .get(&id)
+            .and_then(|p| self.links.get(&p.container))
+        {
+            a["id"] = id.into();
+            let _ = link.orders.send(a);
+        }
+    }
+    fn link(
+        &mut self,
+        container: &str,
+        folder: &Path,
+        flags: &[&str],
+        proxy: &EventLoopProxy<Cmd>,
+    ) -> Result<&mpsc::Sender<Value>, String> {
+        if !self.links.contains_key(container) {
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let program = program().ok_or("The Servo engine is not installed")?;
+            std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+            let mut child = Command::new(program)
+                .arg(folder)
+                .args(flags)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+                .map_err(|e| format!("Servo did not start: {e}"))?;
+            let (Some(mut input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
+                return Err("Servo did not start".into());
+            };
+            let (process, errors) = (child.id(), child.stderr.take());
+            std::thread::spawn(move || {
+                let lines = errors
+                    .into_iter()
+                    .flat_map(|e| BufReader::new(e).split(b'\n'));
+                // Few of them, so that a chatty program leaves room for the rest of the log.
+                let (mut minute, mut said) = (Instant::now(), 0);
+                for line in lines.map_while(Result::ok) {
+                    if minute.elapsed().as_secs() >= 60 {
+                        (minute, said) = (Instant::now(), 0);
+                    }
+                    said += 1;
+                    if said > 40 {
+                        continue;
+                    }
+                    let line = crate::debug::clean(String::from_utf8_lossy(&line).trim());
+                    crate::debug::write(json!({"servo_says":line}));
+                }
+            });
+            self.started += 1;
+            let run = self.started;
+            let (link, orders) = mpsc::channel::<Value>();
+            // Its own thread, so a stuck program cannot hold up the window.
+            std::thread::spawn(move || {
+                for a in orders {
+                    if writeln!(input, "{a}").is_err() {
+                        break;
+                    }
+                }
+            });
+            let (proxy, name) = (proxy.clone(), container.to_owned());
+            std::thread::spawn(move || {
+                for line in BufReader::new(output).lines().map_while(Result::ok) {
+                    if let Ok(v) = serde_json::from_str(&line) {
+                        let _ = proxy.send_event(Cmd::Servo(run, name.clone(), v));
+                    }
+                }
+                let code = child.wait().ok().and_then(|s| s.code());
+                let _ = proxy.send_event(Cmd::Servo(run, name, json!({"gone":true,"code":code})));
+            });
+            for a in self.basics.values() {
+                let _ = link.send(a.clone());
+            }
+            let link = Link {
+                run,
+                orders: link,
+                layout: Value::Null,
+                process,
+            };
+            self.links.insert(container.to_owned(), link);
+        }
+        let link = self.links.get(container).ok_or("Servo did not start")?;
+        Ok(&link.orders)
+    }
+    /// Starts the program of a container before its first page, and lets it get ready.
+    pub fn warm(
+        &mut self,
+        container: &str,
+        parent: isize,
+        folder: &Path,
+        flags: &[&str],
+        proxy: &EventLoopProxy<Cmd>,
+    ) -> Result<(), String> {
+        let a = json!({"op":"warm","parent":parent});
+        let _ = self.link(container, folder, flags, proxy)?.send(a);
+        Ok(())
+    }
+    /// Forgets which pages are visible, before the next ones are placed.
+    pub fn hide(&mut self) {
+        self.pages.values_mut().for_each(|p| p.place = None);
+    }
+    /// Gives a page a place in the window, and starts its program first if needed.
+    pub fn place(
+        &mut self,
+        id: u64,
+        url: &str,
+        container: &str,
+        place: [i32; 4],
+        (folder, flags): (&Path, &[&str]),
+        proxy: &EventLoopProxy<Cmd>,
+    ) -> Result<(), String> {
+        if !self.has(id) {
+            self.link(container, folder, flags, proxy)?;
+            let page = Page {
+                container: container.to_owned(),
+                url: Some(url.to_owned()),
+                place: None,
+            };
+            self.pages.insert(id, page);
+        }
+        if let Some(page) = self.pages.get_mut(&id) {
+            page.place = Some(place);
+        }
+        Ok(())
+    }
+    /// Sends the programs whose pages changed their new places.
+    pub fn arrange(&mut self, parent: isize) {
+        let above = self.above.map(|w| w.0 as isize);
+        for (name, link) in &mut self.links {
+            let mut pages = vec![];
+            for (id, page) in self.pages.iter_mut().filter(|p| p.1.container == *name) {
+                if let Some([x, y, w, h]) = page.place {
+                    pages.push(json!({"id":id,"url":page.url.take(),"x":x,"y":y,"w":w,"h":h}));
+                }
+            }
+            let mut layout = json!({"op":"layout","parent":parent,"above":above,"pages":pages});
+            if layout == link.layout {
+                continue;
+            }
+            let _ = link.orders.send(layout.clone());
+            for page in layout["pages"].as_array_mut().into_iter().flatten() {
+                page["url"] = Value::Null;
+            }
+            link.layout = layout;
+        }
+    }
+    pub fn close(&mut self, id: u64) {
+        self.tell(id, json!({"op":"drop"}));
+        self.pages.remove(&id);
+    }
+    /// Clears what a container keeps, also when no page of it is open.
+    pub fn erase(
+        &mut self,
+        container: &str,
+        a: &Value,
+        folder: &Path,
+        flags: &[&str],
+        proxy: &EventLoopProxy<Cmd>,
+    ) -> Result<(), String> {
+        if installed() && folder.is_dir() {
+            let _ = self.link(container, folder, flags, proxy)?.send(a.clone());
+        }
+        Ok(())
+    }
+    /// Whether a message comes from the program that shows this container now.
+    pub fn current(&self, run: u64, container: &str) -> bool {
+        self.links.get(container).is_some_and(|l| l.run == run)
+    }
+    /// The memory and processor time a program uses, for the debug log.
+    pub fn used(&self, container: &str) -> Value {
+        let link = self.links.get(container);
+        link.map_or(Value::Null, |l| crate::native::used(l.process))
+    }
+    /// Forgets a program that ended. Returns its pages and whether they were visible.
+    pub fn gone(&mut self, container: &str) -> Vec<(u64, bool)> {
+        self.links.remove(container);
+        let lost = self.pages.iter().filter(|(_, p)| p.container == container);
+        let lost = lost.map(|(id, p)| (*id, p.place.is_some())).collect();
+        self.pages.retain(|_, p| p.container != container);
+        lost
+    }
+}

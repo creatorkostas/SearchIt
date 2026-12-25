@@ -204,7 +204,7 @@ const fixed=['Tab','Shift+Tab','1','2','3','4','5','6','7','8','9','F11','+','Sh
 const tints={Lagoon:[195,.045],Moss:[150,.045],Ember:[48,.05],Rose:[5,.045],Iris:[290,.045],Graphite:[230,.008]}
 const engines={ddg:['DuckDuckGo','https://duckduckgo.com/?q='],g:['Google','https://www.google.com/search?q='],b:['Bing','https://www.bing.com/search?q='],br:['Brave Search','https://search.brave.com/search?q=']}
 const bangs={w:'https://en.wikipedia.org/wiki/Special:Search?search=',gh:'https://github.com/search?q=',yt:'https://www.youtube.com/results?search_query=',mdn:'https://developer.mozilla.org/en-US/search?q=',so:'https://stackoverflow.com/search?q=',r:'https://www.reddit.com/search/?q=',...Object.fromEntries(Object.entries(engines).map(([k,v])=>[k,v[1]]))}
-let state={tabs:[],active:0,space:'Home',spaces:['Home'],tints:{},icons:{},bookmarks:[],history:[],keys:{...defaults},layout:'vertical',minutes:15,theme:'auto',engine:'ddg',downloads:[],zoom:{},smartscreen:true,passwords:true,archive:[],archiveDays:7,folded:{},hidden:{},agents:false,agentSites:[],mini:true,encrypt:true,full:true,paused:[],site:false,log:[],readerSize:19}
+let state={tabs:[],active:0,space:'Home',spaces:['Home'],tints:{},icons:{},bookmarks:[],history:[],keys:{...defaults},layout:'vertical',minutes:15,theme:'auto',engine:'ddg',downloads:[],zoom:{},smartscreen:true,passwords:true,archive:[],archiveDays:7,folded:{},hidden:{},agents:false,agentSites:[],mini:true,encrypt:true,full:true,paused:[],site:false,web:'webview',webSites:[],log:[],readerSize:19}
 let next=0,panes=[],peek=null,privateMode=false,closed=[],living=new Set(),timer,toastTimer,reveal=false,full=false,profiles=[],about={},update={},sites=[],showSites=null,tasks=[],recording=null
 const active=()=>state.tabs.find(t=>t.id===state.active)
 const local=()=>state.tabs.filter(t=>t.space===state.space||t.all)
@@ -272,9 +272,9 @@ function layout(){
  const visible=[],regions=[]
  const put=(t,x,y,w,h,r=10)=>{
   if(!t?.url||t.crashed||t.insecure)return
-  if(!living.has(t.id)){living.add(t.id);t.zoom=1}
+  if(!living.has(t.id)){living.add(t.id);t.zoom=1;t.servo=wantsServo(t)}
   const at=visible.findIndex(v=>v.id===t.id);if(at>=0)visible.splice(at,1)
-  visible.push({id:t.id,container:t.container,url:t.url,x,y,w,h})
+  visible.push({id:t.id,container:t.container,url:t.url,x,y,w,h,servo:t.servo})
   regions.push([x,y,w,h,r,false])
  }
  const robot=state.tabs.find(t=>t.agent)
@@ -508,6 +508,18 @@ function home(){
  else for(const [k,name] of [['!w','Wikipedia'],['!gh','GitHub'],['!yt','YouTube']])tip.append(node('kbd',k),' '+name+'\u2003')
 }
 function drop(id){if(recording?.id===id)cancelRecording();previousLayout=null;send('drop',{id});living.delete(id)}
+// Servo shows encrypted sites, except the ones that need WebView2.
+let servoHere=false
+const wantsServo=t=>servoHere&&state.web==='servo'&&!t.web&&/^https:|^http:\/\/(localhost|127\.0\.0\.1)[:\/]/i.test(t.url)&&!state.webSites.includes(host(t.url))
+function useWeb(t,url=t.url,remember=true){
+ if(remember){const h=host(url);if(h&&!state.webSites.includes(h))state.webSites.push(h)}
+ else t.web=true
+ drop(t.id);t.url=url;t.loading=false;save();render()
+}
+function useServo(t){
+ state.webSites=state.webSites.filter(h=>h!==host(t.url));t.web=false
+ drop(t.id);save();render()
+}
 function dismiss(){if(peek)drop(peek.id);peek=null;$('glance').hidden=true}
 function shut(){panel.hidden=true;anchor=null;showSites=null}
 function select(id){
@@ -540,8 +552,11 @@ function closeTab(id){
 }
 function reopen(){const t=closed.shift();if(!t){toast('No closed tabs to reopen');return}if(!state.spaces.includes(t.space))t.space=state.space;t.id=++next;state.tabs.push(t);select(t.id)}
 function open(url){
- const t=active(),live=living.has(t.id)
- t.url=url;t.sleep=t.crashed=false;t.insecure=null;shut();address.blur();dismiss()
+ const t=active()
+ t.url=url;t.web=false
+ const live=living.has(t.id)&&!!t.servo===wantsServo(t)
+ if(living.has(t.id)&&!live)drop(t.id)
+ t.sleep=t.crashed=false;t.insecure=null;shut();address.blur();dismiss()
  if(live)send('open',{id:t.id,url})
  render();send('page',{id:t.id})
 }
@@ -824,6 +839,7 @@ function record(){
  if(!/^https?:/i.test(t.url||'')||!living.has(t.id)||t.crashed||t.insecure||t.loading){toast('Open the page where the job starts first');return}
  if(privateMode||t.agent){toast(privateMode?'Tasks cannot be recorded in a private window':'An agent is using this tab');return}
  if(t.container!=='default'){toast('Tasks run in the default container. Open the page there to record.');return}
+ if(t.servo){toast('Recording a task needs WebView2','Switch',()=>useWeb(t));return}
  recording={id:t.id,steps:1};send('agent-tasks');send('record',{id:t.id,on:true});agentBar();send('page',{id:t.id})
 }
 function cancelRecording(){if(recording){recording=null;send('record',{on:false});agentBar()}}
@@ -884,7 +900,7 @@ function clearData(seconds,what){
   for(const h of Object.keys(state.icons))if(!seen.has(h))delete state.icons[h]
   lastHome='';render()
  }
- send('clear',{id:engage().id,since:since/1000,...what})
+ send('clear',{id:engage().id,container:active().container,since:since/1000,...what})
 }
 // The first start
 function welcome(){
@@ -1036,6 +1052,7 @@ function saveTask(){
  send('agent-edit',draft)
 }
 function protect(on){state.extension=on;state.site||=on;save();send('consent',{enabled:on});restartPages()}
+function chooseEngine(web){state.web=web;for(const t of state.tabs)t.web=false;save();for(const t of state.tabs)if(!t.agent&&living.has(t.id)&&!!t.servo!==wantsServo(t))drop(t.id);render();if(web!=='servo')send('cool');prepareBlank(true)}
 function blockFully(on){state.full=on;sendPrefs();save();restartPages();refreshLists()}
 function pauseSite(t,off){
  const h=host(t.url);state.paused=state.paused.filter(s=>s!==h);if(off)state.paused.push(h)
@@ -1160,6 +1177,9 @@ function settings(){
  setting('Tabs','',choice([['vertical','Sidebar'],['horizontal','Top'],['compact','Hidden']],state.layout,later(v=>state.layout=v))),
  node('h3','Search and tabs'),
  setting('Search engine','',pick(Object.entries(engines).map(([k,v])=>[k,v[0]]),state.engine,v=>state.engine=v,'Search engine')),
+ setting('Web engine',servoHere?'Servo is an independent engine written in Rust, still experimental. It has no process sandbox yet, and pages it cannot show open in WebView2 by themselves. Sign-ins, tasks and agents always use WebView2.':'WebView2 is in use. The Servo engine is not part of this copy of SearchIt.',...(servoHere?[choice([['webview','WebView2'],['servo','Servo']],state.web,chooseEngine)]:[])),
+ ...(state.webSites.length?[setting('Sites that use WebView2',state.webSites.join(', '),btn('Clear',e=>{state.webSites=[];save();e.target.closest('.set').remove()},'soft'))]:[]),
+ ...(privateMode?[]:[setting('Debug log','Keeps load times, video smoothness, memory use, errors and the names of the sites you open in a file on this PC, to find what needs fixing. Nothing is sent anywhere. Private windows are never recorded, and clearing your history deletes it.',btn('Show file',()=>send('debug-file'),'soft'),choice(onOff,state.debug!==false,prefs('debug')))]),
  setting('Put unused tabs to sleep','Frees memory. Sleeping tabs reload when opened. Tabs holding text you typed stay awake.',pick([[5,'After 5 minutes'],[15,'After 15 minutes'],[30,'After 30 minutes'],[60,'After 1 hour'],[1440,'After 1 day']],state.minutes,v=>state.minutes=+v,'Sleep after')),
  setting('Archive unused tabs','Moves sleeping tabs you have not opened for a while to Library → Archive. Pinned tabs stay.',pick([[0,'Never'],[7,'After 1 week'],[14,'After 2 weeks'],[30,'After 1 month']],state.archiveDays,v=>state.archiveDays=+v,'Archive after')),
  setting('Mini player','Keeps a playing video in a small window when you switch tabs.',choice(onOff,state.mini!==false,v=>{state.mini=v;save()})),
@@ -1195,9 +1215,9 @@ function menu(){
  const v=node('div','','zoom');v.append(node('span','Video speed','grow'),iconBtn('min','Slower',()=>nextRate(-1)),btn((active().rate||1)+'×',()=>rate(1),'pace'),iconBtn('plus','Faster',()=>nextRate(1)));v.children[2].style.width='56px'
  list(at,['search','Command bar',actions.Command,k.Command],'-',['plus','New tab',actions.New,k.New],['box','New container tab',newContainer],['mask','New private window',actions.Private,k.Private],['undo','Reopen closed tab',reopen,k.Reopen],['folder','Open file',actions.Open,k.Open],'-',url&&['search','Find in page',find,'F'],url&&['print','Print',print,'P'],url&&['reader','Reader mode',reader],url&&'-',url&&z,url&&v,url&&'-',
  ['split',shown().length>1?'Close split view':'Split view',split,k.Split],shown().length>1&&base().length<4&&['plus','Add a page to the split',splitMenu],['peek','Preview a page',actions.Glance,k.Glance],['pip','Picture in picture',()=>{if(living.has(state.active))nav('pip')}],url&&['zap','Remove an element',zap],['side',state.layout==='compact'?'Show sidebar':'Hide sidebar',actions.Compact,k.Compact],'-',
- ['star','Bookmarks',()=>library('bookmarks')],['clock','History',actions.History,k.History],['save','Downloads',actions.Downloads,k.Downloads],['robot','Tasks',showTasks],'-',url&&['code','Developer tools',()=>nav('tools')],['gear','Settings',settings])
+ ['star','Bookmarks',()=>library('bookmarks')],['clock','History',actions.History,k.History],['save','Downloads',actions.Downloads,k.Downloads],['robot','Tasks',showTasks],'-',url&&servoHere&&state.web==='servo'&&!active().agent&&['move',active().servo?'Open this site with WebView2':'Open this site with Servo',()=>{const t=active();if(t.servo)useWeb(t);else useServo(t)}],url&&['code','Developer tools',()=>nav('tools')],['gear','Settings',settings])
 }
-const sendPrefs=()=>send('prefs',{smartscreen:state.smartscreen,passwords:state.passwords,encrypt:state.encrypt,full:state.full})
+const sendPrefs=()=>send('prefs',{smartscreen:state.smartscreen,passwords:state.passwords,encrypt:state.encrypt,full:state.full,debug:state.debug})
 const sendPaused=()=>send('pause',{sites:state.paused})
 const sendKeys=()=>send('keys',{keys:[...Object.values(state.keys),...fixed]})
 for(const [id,art] of Object.entries({toggle:'side',back:'back',forward:'forward',split:'split',menu:'menu',loads:'save',min:'min',max:'max',close:'stop',library:'books',settings:'gear',shield:'shield',star:'star',dismiss:'stop'})){paint($(id),art);if($(id).title)$(id).setAttribute('aria-label',$(id).title)}
@@ -1253,7 +1273,9 @@ const searchText=new WeakMap()
 let warmId, warming, warmTimer, expireTimer, suggestions=[], selected=-1
 function prepareBlank(now=false){
  const t=active()
- if(!t||t.url||warmId===t.id||warming===t.id||(!now&&!address.value.trim()))return
+ if(!t||t.url||(!now&&!address.value.trim()))return
+ if(state.web==='servo'&&servoHere){send('warm',{container:t.container});if(!state.extension)return}
+ if(warmId===t.id||warming===t.id)return
  warming=t.id
  clearTimeout(warmTimer)
  const id=t.id
@@ -1321,8 +1343,9 @@ function visited(t){
  if(privateMode||!/^https?:/i.test(t.url))return
  state.history=[[t.title||pretty(t.url),t.url,Date.now()],...state.history.filter(b=>b[1]!==t.url)].slice(0,2000)
 }
-window.receive=([type,i,value,flag,extra,site])=>{
+window.receive=([type,i,value,flag,extra,site,servo])=>{
  if(type==='init'){
+ servoHere=servo
  if(i)state={...state,...i,keys:{...defaults,...i.keys}}
  // Profiles from before the built-in lists had only the extension.
  const moved=i?.extension&&i.full===undefined&&!flag
@@ -1391,6 +1414,17 @@ window.receive=([type,i,value,flag,extra,site])=>{
    if(t===peek)$('keep').onclick();else render()
    return
   }
+  if(value.broken||value.switch){
+   const url=value.switch||t.url,name=host(url)
+   const why={'sign-in':'Sign-in pages',video:'Pages with video'}[value.broken]
+   // A slow page may work next time, so only this tab changes.
+   useWeb(t,url,!value.switch&&value.done)
+   t.goOn=value.at>0&&{url,at:value.at}
+   if(value.broken&&(t===active()||t===peek))toast(why?`${why} open in WebView2`:`${name} did not work in Servo, so it opened in WebView2`)
+   return
+  }
+  if(value.file){fresh();const n=active();n.web=true;n.url=value.file;render();return}
+  if(value.needs){toast(value.needs+' needs WebView2','Switch',()=>useWeb(t));return}
   if('reader' in value){
    const r=value.reader
    if(!r||r.error){if(r)toast('No article found on this page');return}
@@ -1452,7 +1486,11 @@ window.receive=([type,i,value,flag,extra,site])=>{
    return
  }
  if(type==='loaded'){
- if(/^(https?|file):\/\//i.test(value)){t.url=value;if(t!==peek)visited(t)}
+ if(/^(https?|file):\/\//i.test(value)){
+  t.url=value;if(t!==peek)visited(t)
+  // A video that got stuck in Servo goes on from the same place.
+  if(t.goOn&&!t.servo){if(t.goOn.url===value)send('seek',{id:t.id,at:t.goOn.at});t.goOn=null}
+ }
  }
  render()
 }

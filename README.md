@@ -71,6 +71,8 @@ SearchIt uses Rust and the installed Microsoft Edge WebView2 Runtime. WebView2 u
 - Limits for agents: allowed sites, read-only mode, tab cap, upload and download folders
 - Fast mode without images, media and web fonts
 - Optional agent tab in your own window, with permission for each site, pause and stop
+- Servo as a second web engine you can choose and change, with WebView2 stepping in where it falls short
+- A debug log of speed and errors that stays on this PC, and a switch to turn it off
 - Tasks you record, build step by step or let an agent save, run with one click
 - Task steps for screenshots, saving page text, waiting, repeating, asking you for values and handing over to you
 - List of what agents did in your window, where and when
@@ -183,6 +185,51 @@ The extension is the original Manifest V2 package. With WebView2 159 its network
 **Settings → Clear browsing data** removes history, cached files or cookies from the last hour, day, week, four weeks or everything. Cached files and cookies belong to a container, so it clears the one of the current tab. History imported without a date only goes with **All time**. Passwords, bookmarks and tasks stay.
 
 **Microsoft SmartScreen** warns about phishing pages and dangerous downloads in the desktop window. It sends some addresses and file details to Microsoft. Turn it off under **Settings → Privacy and security**. Agent sessions run without it.
+
+## Servo, the second engine
+
+Settings > Web engine chooses between WebView2, the default, and Servo, a browser engine written in Rust. The choice appears once the Servo program sits next to searchit.exe.
+
+```powershell
+.\scripts\build-servo.ps1
+```
+
+The script needs Visual Studio with C++, Rust, Git and [uv](https://docs.astral.sh/uv/), which gives it Python. It fetches the Servo code and Clang's library, and puts **searchit-servo.exe**, **libEGL.dll** and **libGLESv2.dll** next to the debug and release builds. Keep the three together. The first build compiles all of Servo: about 20 minutes on a PC with 12 cores, and 10 to 15 GB of disk space. Later ones compile only what changed.
+
+With Servo chosen, a page moves to WebView2 by itself when it needs a password, a video that gets stuck or that Servo cannot play, a download, a file picker or a plain HTTP address, when it stays blank, or when Servo crashes on it. SearchIt remembers those sites; Settings lists how many and can clear them. The page menu moves one site by hand, in both directions.
+
+Servo is still young. In SearchIt it has these limits:
+
+- Servo on Windows has no process sandbox. A page that exploits a bug in it has your user rights. Use WebView2 for sites you don't trust.
+- Video and sound play, but use more of the processor than in WebView2, and copy-protected video does not play. Find in page, reading mode, printing and similar page tools need WebView2.
+- The engines do not share cookies, so you sign in once in each. A tab loses its back history when it changes engine.
+- Clearing browsing data clears everything Servo keeps, whatever time range you pick.
+- It needs more memory. Thirteen open tabs took about 1.75 GB in all with Servo and 1.5 GB with WebView2. Many pages in one tab can take 2 GB before Servo gives memory back.
+- Speed depends on the page. Saved copies of six sites took 2.6 seconds together with Servo and 3.2 with WebView2, but long articles are slower, and a YouTube video keeps one to two processor cores busy.
+- Long titles are cut off without "…", and some size-dependent layouts (container queries) are ignored.
+- The built-in blocker stops ad requests, but does not hide the empty boxes they leave.
+- Agents, tasks and recording always use WebView2.
+- The ZIP and the installer do not include Servo yet.
+
+### Debug log
+
+SearchIt keeps a debug log, so that problems of daily use can be found and fixed. It notes how long pages take in each engine, how smoothly pages and videos run in Servo, Servo's memory and processor use, errors, and when and why a page moved to WebView2. It names the sites you open, without the rest of their addresses, and it can hold error texts written by those sites.
+
+The log stays on this PC as **debug.log** in the profile folder, one JSON entry per line, and takes at most about 10 MB. Private windows and separate agent sessions are never recorded. Clearing your history deletes it. **Settings → Debug log** shows the file and turns it off.
+
+### Change Servo's code
+
+**servo/** is a Git submodule: a private copy of Servo 0.9.0 without its web platform tests, plus fixes for YouTube, GitHub, dark pages and split view. Edit it and run `.\scripts\build-servo.ps1 -Quick` to try a change: it skips the slowest optimisations, so after its own long first build a small change takes under a minute. Run the script without **-Quick** for the program you use every day. Then commit twice, first in Servo and then the new pointer here.
+
+```powershell
+git -C servo add -A
+git -C servo commit -m "Fix ..."
+git -C servo push
+git add servo
+git commit -m "Update Servo"
+```
+
+The **main** branch holds your changes and **upstream** holds clean Servo releases. For a new release, commit its files on **upstream** and merge that branch into **main**. **engine/** holds SearchIt's own program around Servo. The Servo project does not accept code written with AI, so keep such changes in your copy. Servo's license, MPL 2.0, asks you to offer the source of Servo files you changed if you give the program to others.
 
 ## Connect Codex or Claude Code
 
@@ -313,6 +360,8 @@ node tests/window.mjs
 node tests/organize.mjs
 node tests/daily.mjs
 node tests/split.mjs
+node tests/servo.mjs target/release/searchit.exe
+node tests/debug.mjs target/release/searchit.exe
 .\scripts\benchmark.ps1
 .\scripts\benchmark.ps1 -WithView
 ```
