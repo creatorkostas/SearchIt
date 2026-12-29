@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="SearchIt for Windows combines fast tab switching and built-in ad blocking with efficient AI browsing. Run up to 20 steps in one MCP call with Codex or Claude Code.">
+  <title>SearchIt — A Windows browser for you and your agents</title>
+  <link rel="icon" href="assets/searchit.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="site.css">
+  <script defer src="site.js"></script>
+</head>
+<body class="scenic" id="top">
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="mast wrap">
+    <a class="brand" href="#top"><img src="assets/searchit.svg" width="38" height="38" alt="">SearchIt</a>
+    <a class="quick" href="#preview">Screenshots <i data-icon="downRight"></i></a>
+    <button class="menu" aria-controls="links" aria-expanded="false" aria-label="Toggle navigation"><i data-icon="menu"></i></button>
+    <nav aria-label="Main" id="links">
+      <a href="#browser">Features</a>
+      <a href="#agents">For agents</a>
+      <a href="#faq">FAQ</a>
+    </nav>
+  </header>
+  <main id="main">
+    <div class="hero wrap">
+      <div class="intro">
+        <h1>A browser for you<br>and <em>your agents.</em></h1>
+        <p>SearchIt brings super-fast tab switching to Windows and lets AI agents run up to 20 steps in one call.</p>
+        <div class="actions">
+          <a class="button primary" href="#setup"><i data-icon="windows"></i>Set up on Windows</a>
+          <a class="button secondary" href="#agents"><i data-icon="terminal"></i>Connect an agent</a>
+        </div>
+      </div>
+      <figure id="preview" aria-label="SearchIt for Windows screenshots">
+        <button class="screenshot" type="button" aria-label="Enlarge screenshot" aria-haspopup="dialog">
+          <img src="assets/workspace.webp" width="1304" height="690" fetchpriority="high"
+               alt="SearchIt’s Travel workspace with grouped tabs beside a guide to the Dolomites.">
+          <img src="assets/split.webp" width="1304" height="690" hidden
+               alt="SearchIt split view with a travel guide and three-day itinerary side by side.">
+          <img src="assets/agent.webp" width="1304" height="690" hidden
+               alt="SearchIt in dark mode with a marked Agent tab and Pause and Stop controls above the itinerary.">
+          <i data-icon="expand"></i>
+        </button>
+        <figcaption>
+          <button data-view-index="0" aria-pressed="true">Workspaces</button>
+          <button data-view-index="1" aria-pressed="false">Split view</button>
+          <button data-view-index="2" aria-pressed="false">Agent tab</button>
+        </figcaption>
+      </figure>
+      <dialog id="viewer" aria-labelledby="viewer-label">
+        <div class="viewer-controls">
+          <button aria-label="Previous screenshot" data-step="-1"><i data-icon="left"></i></button>
+          <span id="viewer-label" aria-live="polite"></span>
+          <button aria-label="Next screenshot" data-step="1"><i data-icon="right"></i></button>
+          <button aria-label="Close screenshots" id="dismiss" autofocus><i data-icon="close"></i></button>
+        </div>
+        <div class="enlarged"></div>
+      </dialog>
+    </div>
+    <div id="guide"></div>
+    <noscript>
+      <div class="wrap">
+        <h2 id="browser">Browse in workspaces</h2><p>Group tabs by project, compare pages side by side and block ads and trackers. Enable JavaScript to try the interactive preview.</p>
+        <h2 id="agents">Connect an agent</h2><p>In the folder containing searchit.exe, run <code>codex mcp add searchit -- .\searchit.exe --mcp</code> in PowerShell, then restart your client.</p>
+        <h2 id="setup">Get started on Windows</h2><p>There’s no public installer yet. To build <a href="https://github.com/creatorkostas/SearchIt">SearchIt from source</a>, install Git, Rust stable for MSVC, Visual Studio C++ Build Tools, Node.js and the WebView2 Runtime. Then run these PowerShell commands.</p>
+        <pre>git clone https://github.com/creatorkostas/SearchIt.git
+cd SearchIt
+.\scripts\get-ubo.ps1
+cargo build --release --locked
+.\target\release\searchit.exe</pre>
+        <h2 id="faq">Does SearchIt collect telemetry?</h2><p>No. SearchIt uses the WebView2 Runtime installed on Windows.</p>
+      </div>
+    </noscript>
+  </main>
+  <footer class="wrap">
+    <a class="brand" href="#top"><img src="assets/searchit.svg" width="30" height="30" alt="">SearchIt</a>
+    <span>Built for Windows with Rust and WebView2</span>
+    <a href="#top">Back to top <i data-icon="up"></i></a>
+  </footer>
+</body>
+</html>
