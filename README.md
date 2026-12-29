@@ -1,6 +1,12 @@
 # SearchIt for Windows
 
-SearchIt uses Rust and the installed Microsoft Edge WebView2 Runtime. WebView2 uses Chromium internally. No rendering engine ships with this application.
+SearchIt is a Windows browser for everyday browsing and AI agents. Organize tabs in workspaces, compare up to four pages, or connect Codex and Claude Code through MCP.
+
+[Website](https://creatorkostas.github.io/SearchIt/) · [Build from source](#run) · [Connect an agent](#connect-codex-or-claude-code) · [Optional Servo engine](#servo-the-second-engine)
+
+![SearchIt showing a travel guide and an itinerary in split view](docs/assets/split.webp)
+
+SearchIt is written in Rust. The standard build uses the installed Microsoft Edge WebView2 Runtime, which uses Chromium internally. The [SearchIt fork of Servo](https://github.com/creatorkostas/servo) is optional.
 
 ## Features
 
@@ -89,19 +95,23 @@ The sections below explain how these work and where their limits are.
 
 ## Run
 
-Run **SearchIt-Setup.exe**. It installs for your Windows account without administrator rights and adds SearchIt to the Start menu. Remove it from **Windows Settings → Apps**. The uninstaller asks whether to delete your bookmarks, history, passwords and sign-ins, and keeps them unless you choose Yes.
-
-Or extract the entire portable ZIP into a writable folder and run **searchit.exe**. Keep the files next to it: the **filters** and **ubo** files hold the ad blocking rules, and **uBlock0.chromium** is the optional extension. Without them, protection falls back to the small embedded host list.
-
-To build from source, install Rust stable for MSVC and Visual Studio C++ Build Tools and Node, then run these PowerShell commands in the repository.
+There is no public installer yet. For a standard build, install Git, Rust stable for MSVC, Visual Studio C++ Build Tools, Node.js and the WebView2 Runtime. Run these commands in PowerShell.
 
 ```powershell
+git clone https://github.com/creatorkostas/SearchIt.git
+cd SearchIt
 .\scripts\get-ubo.ps1
 cargo build --release --locked
 .\target\release\searchit.exe
 ```
 
-The setup script downloads the official [uBlock Origin 1.77.4 Chromium archive](https://github.com/gorhill/uBlock/releases/tag/1.77.4), checks its SHA-256 digest unpacks it next to the debug and release builds, and packs its scriptlets for the built-in blocker. The extension includes its own LICENSE.txt and filter list notices. The packed scriptlets are its code, under the same GPLv3 license. See the [extension source](https://github.com/gorhill/uBlock/tree/1.77.4). The browser can build offline after Cargo dependencies are cached. Node is used for this setup and for tests.
+The setup script downloads the official [uBlock Origin 1.77.4 Chromium archive](https://github.com/gorhill/uBlock/releases/tag/1.77.4), checks its SHA-256 digest, unpacks it next to the debug and release builds, and packs its scriptlets for the built-in blocker. The extension includes its own LICENSE.txt and filter list notices. The packed scriptlets are its code, under the same GPLv3 license. See the [extension source](https://github.com/gorhill/uBlock/tree/1.77.4). The browser can build offline after Cargo dependencies are cached. Node is used for this setup and for tests.
+
+### If you already have a packaged build
+
+Run **SearchIt-Setup.exe**. It installs for your Windows account without administrator rights and adds SearchIt to the Start menu. Remove it from **Windows Settings → Apps**. The uninstaller asks whether to delete your bookmarks, history, passwords and sign-ins, and keeps them unless you choose Yes.
+
+Or extract the entire portable ZIP into a writable folder and run **searchit.exe**. Keep the files next to it: the **filters** and **ubo** files hold the ad blocking rules, and **uBlock0.chromium** is the optional extension. Without them, protection falls back to the small embedded host list.
 
 ## Faster reading
 
@@ -190,24 +200,33 @@ The extension is the original Manifest V2 package. With WebView2 159 its network
 
 Settings > Web engine chooses between WebView2, the default, and Servo, a browser engine written in Rust. The choice appears once the Servo program sits next to searchit.exe.
 
+Build SearchIt first. In PowerShell 7 or later, initialize the pinned Servo revision and build the engine from the SearchIt directory.
+
 ```powershell
+git submodule update --init servo
 .\scripts\build-servo.ps1
 ```
 
 The script needs Visual Studio with C++, Rust, Git and [uv](https://docs.astral.sh/uv/), which gives it Python. It fetches the Servo code and Clang's library, and puts **searchit-servo.exe**, **libEGL.dll** and **libGLESv2.dll** next to the debug and release builds. Keep the three together. The first build compiles all of Servo: about 20 minutes on a PC with 12 cores, and 10 to 15 GB of disk space. Later ones compile only what changed.
 
-With Servo chosen, a page moves to WebView2 by itself when it needs a password, a video that gets stuck or that Servo cannot play, a download, a file picker or a plain HTTP address, when it stays blank, or when Servo crashes on it. SearchIt remembers those sites; Settings lists how many and can clear them. The page menu moves one site by hand, in both directions.
+With Servo chosen, Google Accounts, YouTube and other sign-in forms stay in Servo. Passwords saved in WebView2 are not filled in Servo. Blank pages, playback failures and crashes offer a switch to WebView2 for that tab. The page menu remembers a manual engine choice for the site. Settings can clear these choices. On the first launch after this update, SearchIt removes old Google Accounts and YouTube exceptions because previous versions added them automatically.
+
+Plain HTTP addresses outside localhost, threat warnings and download links still use WebView2. File pickers can require a manual switch.
+
+On compatible Windows hardware, Servo shares Direct3D video textures with the renderer. Reading video pixels from a canvas can still require a copy to system memory. Audio, network buffers and the page itself also use RAM. If a driver has trouble displaying video, start SearchIt with the environment variable `SEARCHIT_DISABLE_D3D_VIDEO=1` to use the frame-copy path.
+
+When a playing tab stays hidden for 350 ms, Servo asks Media Foundation to deselect the video track on supported Media Source streams with audio. Returning to the tab restores the track. The site controls what it downloads and may pause or replace its player. Direct MP4 files skip drawing while hidden and keep decoding for reliable resumption.
 
 Servo is still young. In SearchIt it has these limits:
 
 - Servo on Windows has no process sandbox. A page that exploits a bug in it has your user rights. Use WebView2 for sites you don't trust.
-- Video and sound play, but use more of the processor than in WebView2, and copy-protected video does not play. Find in page, reading mode, printing and similar page tools need WebView2.
+- Copy-protected video does not play. Find in page, reading mode, printing and similar page tools need WebView2.
 - The engines do not share cookies, so you sign in once in each. A tab loses its back history when it changes engine.
 - Clearing browsing data clears everything Servo keeps, whatever time range you pick.
 - It needs more memory. Thirteen open tabs took about 1.75 GB in all with Servo and 1.5 GB with WebView2. Many pages in one tab can take 2 GB before Servo gives memory back.
 - Speed depends on the page. Saved copies of six sites took 2.6 seconds together with Servo and 3.2 with WebView2, but long articles are slower, and a YouTube video keeps one to two processor cores busy.
 - Long titles are cut off without "…", and some size-dependent layouts (container queries) are ignored.
-- The built-in blocker stops ad requests, but does not hide the empty boxes they leave.
+- Servo uses the built-in filter lists even when WebView2 uses the uBlock Origin extension. It blocks network requests and applies hiding rules and scriptlets to the main page. Rules that must run before the first page script or inside individual frames may work differently. The site menu can pause blocking and reload the page.
 - Agents, tasks and recording always use WebView2.
 - The ZIP and the installer do not include Servo yet.
 
@@ -361,6 +380,9 @@ node tests/organize.mjs
 node tests/daily.mjs
 node tests/split.mjs
 node tests/servo.mjs target/release/searchit.exe
+node tests/servo-ads.mjs target/debug/searchit.exe
+node tests/servo-cache.mjs target/debug/searchit.exe
+node tests/servo-perf.mjs target/debug/searchit.exe
 node tests/debug.mjs target/release/searchit.exe
 .\scripts\benchmark.ps1
 .\scripts\benchmark.ps1 -WithView
@@ -369,6 +391,12 @@ node tests/debug.mjs target/release/searchit.exe
 The adblock test needs a debug build, which takes its filter lists from the test. The daily test needs Git for Windows, whose openssl makes a throwaway certificate. Tests use loopback fixtures, synthetic import data and isolated test profiles. The tasks test does ten everyday agent jobs, such as signing in or paying inside a frame, and reports calls and approximate tokens. The desktop test uses a debug-only test harness. It times 100 tab selections, 60 address-bar edits with 12,000 synthetic records and time from Enter to a local fixture title after a one-second pause. Tab selection and edit timings measure JavaScript handler work, excluding actual display painting. The benchmark measures MCP ping and optionally first tab creation, then samples the process tree. Summed working sets may count shared pages more than once. Profile initialization, activity, filter compilation and WebView2 version affect results.
 
 ## Memory and page-load benchmarks
+
+The Servo cache test fetches 32 one-MiB responses twice in a fresh profile. It checks response lengths and boundary bytes, disk cache growth and the number of network requests. Large responses can leave the memory cache once SQLite has stored them. Private windows keep disk caching disabled.
+
+The Servo performance test sends 32 clicks to a changing local feed and measures time to the next animation callback. Display presentation can take longer. It reports private memory in MiB for Servo and the whole SearchIt process tree. Pass a URL as the second argument to sample memory on a live page instead. For example, `node tests/servo-perf.mjs target/debug/searchit.exe https://www.youtube.com/` opens the public homepage in a fresh test profile. For a live video the test samples playback every two seconds, including playback position, frame counts, resolution and private memory in the renderer. It reports advancing playback only when both the position and frame count increase between visible samples. A failed page load or a paused player cannot demonstrate a playback memory target.
+
+To check local playback on Windows with FFmpeg installed, run `node tests/servo-video-visibility.mjs target/debug/searchit.exe --mse --require-gpu`. The test samples the Servo process, checks the video clock and reads a blinking marker before and after switching tabs and minimizing. It uses a silent AAC track. Omit both flags to check ordinary MP4 playback. Run `node tests/idle-pages.mjs target/debug/searchit.exe` to check automatic tab sleep and wake on both engines.
 
 Hidden MCP sessions and minimized windows request a one-time Windows working-set trim after five seconds of inactivity. The renderer remains loaded. A working-set trim releases resident pages and may add page faults when work resumes. It does not release all private committed memory or set a hard limit. Network diagnostics cap capture buffers at 64 KiB total and 16 KiB per resource. Use **--sleep-idle** for a more aggressive pause in unattended sessions. Leave it off when scripts or media should keep running.
 

@@ -5,6 +5,8 @@ use adblock::{
     lists::{FilterFormat, ParseOptions},
     resources::{PermissionMask, Resource},
 };
+use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -65,7 +67,100 @@ pub struct Engines {
     /// Sorted hashes of dangerous addresses. As ordinary rules they would take half of the memory.
     threats: Vec<u64>,
 }
+pub const HOSTS: &str = include_str!("hosts.txt");
+
+pub fn blocked_host(host: &str) -> bool {
+    static RULES: std::sync::LazyLock<HashSet<&str>> =
+        std::sync::LazyLock::new(|| HOSTS.split_whitespace().collect());
+    let mut suffix = host.trim_end_matches('.');
+    loop {
+        if RULES.contains(suffix) {
+            return true;
+        }
+        let Some((_, rest)) = suffix.split_once('.') else {
+            return false;
+        };
+        suffix = rest;
+    }
+}
+pub fn decode(base64: &str) -> Vec<u8> {
+    let (mut out, mut bits, mut held) = (vec![], 0u32, 0);
+    for b in base64.bytes() {
+        let v = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => break,
+        };
+        bits = bits << 6 | u32::from(v);
+        held += 6;
+        if held >= 8 {
+            held -= 8;
+            out.push((bits >> held) as u8);
+        }
+    }
+    out
+}
+
 impl Engines {
+    /// Both browsers use the same site rules and exceptions for generic selectors.
+    pub fn selectors(&self, seen: &str, exceptions: &HashSet<String>) -> Option<Value> {
+        let seen: Value = serde_json::from_str(seen).ok()?;
+        let names = |i: usize| {
+            seen[i]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+        };
+        Some(json!(self.main.hidden_class_id_selectors(
+            names(0),
+            names(1),
+            exceptions
+        )))
+    }
+    pub fn cosmetics(&self, url: &str, seen: Option<&str>) -> Option<Value> {
+        if let Some(seen) = seen {
+            let found = self.main.url_cosmetic_resources(url);
+            return self.selectors(seen, &found.exceptions);
+        }
+        Some(self.page_rules(url).0)
+    }
+
+    /// Keep the exceptions from the same lookup for subsequent selector batches.
+    pub fn page_rules(&self, url: &str) -> (Value, HashSet<String>) {
+        let found = self.main.url_cosmetic_resources(url);
+        let mut css = String::new();
+        for selector in &found.hide_selectors {
+            if !selector.contains(['{', '}']) {
+                css.push_str(selector);
+                css.push_str("{display:none!important}");
+            }
+        }
+        let rules = found
+            .procedural_actions
+            .iter()
+            .filter_map(|s| serde_json::from_str(s).ok())
+            .collect::<Vec<Value>>();
+        // The library writes one call per scriptlet, and the page has the functions.
+        let calls = found
+            .injected_script
+            .split("try {\n")
+            .skip(1)
+            .filter_map(|s| {
+                let (name, rest) = s.split_once("\n} catch")?.0.split_once('(')?;
+                let args: Value =
+                    serde_json::from_str(&format!("[{}]", rest.strip_suffix(')')?)).ok()?;
+                Some(json!([name, args]))
+            })
+            .collect::<Vec<_>>();
+        (
+            json!({"css":css,"rules":rules,"calls":calls,"generic":!found.generichide}),
+            found.exceptions,
+        )
+    }
     /// Whether a page is on the list of dangerous addresses, or lies below one that is.
     pub fn threat(&self, url: &str) -> bool {
         let url = url.to_ascii_lowercase();

@@ -9,10 +9,47 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::mpsc,
-    time::Instant,
+    time::{Duration, Instant},
 };
 use tao::event_loop::EventLoopProxy;
 use windows::Win32::Foundation::HWND;
+
+// Keep the browser and its renderers in one Windows job. Other programs
+// launched by the browser (including the updater) should stay independent.
+fn group_renderer(child: &std::process::Child) {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use std::sync::OnceLock;
+    use windows::Win32::{
+        Foundation::HANDLE,
+        System::{JobObjects::*, Threading::GetCurrentProcess},
+    };
+    static JOB: OnceLock<Option<OwnedHandle>> = OnceLock::new();
+    // SAFETY: the job handle is owned for the application's lifetime, and the
+    // limits structure and child handle remain valid throughout each call.
+    unsafe {
+        let job = JOB.get_or_init(|| {
+            let handle = CreateJobObjectW(None, None).ok()?;
+            let owned = OwnedHandle::from_raw_handle(handle.0);
+            let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
+            SetInformationJobObject(
+                handle,
+                JobObjectExtendedLimitInformation,
+                (&raw const limits).cast(),
+                size_of_val(&limits) as u32,
+            )
+            .ok()?;
+            AssignProcessToJobObject(handle, GetCurrentProcess()).ok()?;
+            Some(owned)
+        });
+        if let Some(job) = job {
+            let _ = AssignProcessToJobObject(
+                HANDLE(job.as_raw_handle()),
+                HANDLE(child.as_raw_handle()),
+            );
+        }
+    }
+}
 
 struct Page {
     container: String,
@@ -28,11 +65,15 @@ struct Link {
     /// The last layout it got.
     layout: Value,
     process: u32,
+    /// Only a speculative process may expire. Once used, the container
+    /// owns session cookies even when all of its tabs have closed.
+    standby_until: Option<Instant>,
 }
 #[derive(Default)]
 pub struct Servo {
     /// What to send each running program. Dropping it ends the program.
     links: HashMap<String, Link>,
+    next_expiry: Option<Instant>,
     started: u64,
     pages: HashMap<u64, Page>,
     /// What every new program has to know first.
@@ -57,6 +98,7 @@ impl Servo {
     pub fn clear(&mut self) {
         self.pages.clear();
         self.links.clear();
+        self.next_expiry = None;
     }
     /// Something every program should know, now and when it starts.
     pub fn tell_all(&mut self, op: &'static str, a: Value) {
@@ -81,7 +123,7 @@ impl Servo {
         folder: &Path,
         flags: &[&str],
         proxy: &EventLoopProxy<Cmd>,
-    ) -> Result<&mpsc::Sender<Value>, String> {
+    ) -> Result<&mut Link, String> {
         if !self.links.contains_key(container) {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             let program = program().ok_or("The Servo engine is not installed")?;
@@ -95,6 +137,7 @@ impl Servo {
                 .creation_flags(CREATE_NO_WINDOW)
                 .spawn()
                 .map_err(|e| format!("Servo did not start: {e}"))?;
+            group_renderer(&child);
             let (Some(mut input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
                 return Err("Servo did not start".into());
             };
@@ -122,9 +165,20 @@ impl Servo {
             let (link, orders) = mpsc::channel::<Value>();
             // Its own thread, so a stuck program cannot hold up the window.
             std::thread::spawn(move || {
+                // ChildStdin is unbuffered. Write a whole command at once
+                // instead of crossing the pipe for each JSON token.
+                let mut line = Vec::with_capacity(512);
                 for a in orders {
-                    if writeln!(input, "{a}").is_err() {
+                    if serde_json::to_writer(&mut line, &a).is_err() {
                         break;
+                    }
+                    line.push(b'\n');
+                    if input.write_all(&line).is_err() {
+                        break;
+                    }
+                    line.clear();
+                    if line.capacity() > 64 * 1024 {
+                        line = Vec::with_capacity(512);
                     }
                 }
             });
@@ -146,11 +200,13 @@ impl Servo {
                 orders: link,
                 layout: Value::Null,
                 process,
+                standby_until: Some(Instant::now() + Duration::from_secs(8)),
             };
             self.links.insert(container.to_owned(), link);
         }
-        let link = self.links.get(container).ok_or("Servo did not start")?;
-        Ok(&link.orders)
+        self.links
+            .get_mut(container)
+            .ok_or_else(|| "Servo did not start".into())
     }
     /// Starts the program of a container before its first page, and lets it get ready.
     pub fn warm(
@@ -161,9 +217,35 @@ impl Servo {
         flags: &[&str],
         proxy: &EventLoopProxy<Cmd>,
     ) -> Result<(), String> {
-        let a = json!({"op":"warm","parent":parent});
-        let _ = self.link(container, folder, flags, proxy)?.send(a);
+        let link = self.link(container, folder, flags, proxy)?;
+        let _ = link.orders.send(json!({"op":"warm","parent":parent}));
+        if let Some(until) = &mut link.standby_until {
+            *until = Instant::now() + Duration::from_secs(8);
+            let at = *until;
+            self.next_expiry.get_or_insert(at);
+        }
         Ok(())
+    }
+    /// Closing the command pipe lets an unused helper shut down normally.
+    pub fn expire_standby(&mut self) -> Option<Instant> {
+        let deadline = self.next_expiry?;
+        let now = Instant::now();
+        if now < deadline {
+            return Some(deadline);
+        }
+        let mut next = None;
+        self.links.retain(|_, link| {
+            let Some(at) = link.standby_until else {
+                return true;
+            };
+            if at <= now {
+                return false;
+            }
+            next = Some(next.map_or(at, |t: Instant| t.min(at)));
+            true
+        });
+        self.next_expiry = next;
+        next
     }
     /// Forgets which pages are visible, before the next ones are placed.
     pub fn hide(&mut self) {
@@ -180,7 +262,7 @@ impl Servo {
         proxy: &EventLoopProxy<Cmd>,
     ) -> Result<(), String> {
         if !self.has(id) {
-            self.link(container, folder, flags, proxy)?;
+            self.link(container, folder, flags, proxy)?.standby_until = None;
             let page = Page {
                 container: container.to_owned(),
                 url: Some(url.to_owned()),
@@ -228,7 +310,9 @@ impl Servo {
         proxy: &EventLoopProxy<Cmd>,
     ) -> Result<(), String> {
         if installed() && folder.is_dir() {
-            let _ = self.link(container, folder, flags, proxy)?.send(a.clone());
+            let link = self.link(container, folder, flags, proxy)?;
+            link.standby_until = None;
+            let _ = link.orders.send(a.clone());
         }
         Ok(())
     }

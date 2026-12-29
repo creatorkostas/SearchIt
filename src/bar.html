@@ -196,7 +196,14 @@ const art={
  move:'<path d="M4 12h15m-5-5 5 5-5 5"/>',edit:'<path d="m5 19 1-4L16 5l3 3L9 18z"/>',bin:'<path d="M5 7h14M10 7V4.500h4V7M7 7l1 13h8l1-13"/>',folder:'<path d="M3.500 7A2 2 0 0 1 5.500 5H9l2.200 2.500h7.300a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>',code:'<path d="m8.500 7-5 5 5 5M15.500 7l5 5-5 5"/>',pause:'<path d="M9 6v12M15 6v12"/>',play:'<path d="M8 5.500v13l10.500-6.500z"/>',keys:'<rect x="3" y="6" width="18" height="12" rx="2.500"/><path d="M7 10h.01M11 10h.01M15 10h.01M8 14h8"/>'
 }
 const svg=name=>`<svg viewBox="0 0 24 24" aria-hidden="true">${art[name]}</svg>`
-const icon=name=>{const e=document.createElement('template');e.innerHTML=svg(name);return e.content.firstChild}
+const icons=new Map()
+function icon(name){
+ if(!icons.has(name)){
+  const e=document.createElement('template');e.innerHTML=svg(name)
+  icons.set(name,e.content.firstChild)
+ }
+ return icons.get(name).cloneNode(true)
+}
 const paint=(el,name)=>{if(el.dataset.art!==name){el.querySelector('svg')?.remove();el.prepend(icon(name));el.dataset.art=name}}
 const defaults={New:'T',Close:'W',Address:'L',Bookmark:'D',History:'H',Downloads:'J',Private:'Shift+N',Compact:'Shift+B',Split:'Shift+S',Glance:'Shift+G',Reopen:'Shift+T',Next:'Shift+K',Open:'O',Command:'K'}
 const labels={New:'New tab',Close:'Close tab',Address:'Focus address bar',Bookmark:'Bookmark page',History:'History',Downloads:'Downloads',Private:'New private window',Compact:'Hide or show sidebar',Split:'Split view',Glance:'Preview a page',Reopen:'Reopen closed tab',Next:'Next tab',Open:'Open file',Command:'Command bar'}
@@ -205,19 +212,20 @@ const tints={Lagoon:[195,.045],Moss:[150,.045],Ember:[48,.05],Rose:[5,.045],Iris
 const engines={ddg:['DuckDuckGo','https://duckduckgo.com/?q='],g:['Google','https://www.google.com/search?q='],b:['Bing','https://www.bing.com/search?q='],br:['Brave Search','https://search.brave.com/search?q=']}
 const bangs={w:'https://en.wikipedia.org/wiki/Special:Search?search=',gh:'https://github.com/search?q=',yt:'https://www.youtube.com/results?search_query=',mdn:'https://developer.mozilla.org/en-US/search?q=',so:'https://stackoverflow.com/search?q=',r:'https://www.reddit.com/search/?q=',...Object.fromEntries(Object.entries(engines).map(([k,v])=>[k,v[1]]))}
 let state={tabs:[],active:0,space:'Home',spaces:['Home'],tints:{},icons:{},bookmarks:[],history:[],keys:{...defaults},layout:'vertical',minutes:15,theme:'auto',engine:'ddg',downloads:[],zoom:{},smartscreen:true,passwords:true,archive:[],archiveDays:7,folded:{},hidden:{},agents:false,agentSites:[],mini:true,encrypt:true,full:true,paused:[],site:false,web:'webview',webSites:[],log:[],readerSize:19}
-let next=0,panes=[],peek=null,privateMode=false,closed=[],living=new Set(),timer,toastTimer,reveal=false,full=false,profiles=[],about={},update={},sites=[],showSites=null,tasks=[],recording=null
-const active=()=>state.tabs.find(t=>t.id===state.active)
+let next=0,panes=[],peek=null,privateMode=false,closed=[],living=new Map(),timer,toastTimer,reveal=false,full=false,profiles=[],about={},update={},sites=[],showSites=null,tasks=[],recording=null
+const tabById=id=>living.get(id)??state.tabs.find(t=>t.id===id)
+const active=()=>tabById(state.active)
 const local=()=>state.tabs.filter(t=>t.space===state.space||t.all)
 // The pages on screen. A split shows while one of its tabs is open, and waits while another tab is.
-const shown=()=>{
- const t=active()
+const shown=(t=active())=>{
  if(!t?.url||t.crashed||t.insecure||!panes.includes(t.id))return t?[t]:[]
- return panes.map(id=>local().find(o=>o.id===id)).filter(o=>o?.url&&!o.crashed&&!o.insecure)
+ return panes.map(id=>state.tabs.find(o=>o.id===id&&(o.all||o.space===state.space))).filter(o=>o?.url&&!o.crashed&&!o.insecure)
 }
 const unsplit=id=>{panes=panes.filter(p=>p!==id)}
 const save=()=>{if(privateMode)return;clearTimeout(timer);timer=setTimeout(flush,100)}
 // Live details of a page (loading, sound) mean nothing after a restart.
-const flush=()=>{if(!privateMode)send('save',{state:{...state,tabs:state.tabs.map(({id,url,title,container,space,pin,all,used,sleep,group})=>({id,url,title,container,space,pin,all,used,sleep,group}))}})}
+const savedTab=({id,url,title,container,space,pin,all,used,sleep,group})=>({id,url,title,container,space,pin,all,used,sleep,group})
+const flush=()=>{if(!privateMode)send('save',{state:{...state,tabs:state.tabs.map(savedTab)}})}
 function node(tag,text,cls=''){const e=document.createElement(tag);e.className=cls;e.textContent=text;return e}
 function btn(text,fn,cls='',art){const e=node('button',text,cls);if(art)e.prepend(icon(art));e.onclick=fn;return e}
 function iconBtn(art,title,fn,cls=''){const e=btn('',fn,cls,art);e.title=title;e.setAttribute('aria-label',title);return e}
@@ -248,12 +256,13 @@ function urlFor(raw){
  return (engines[state.engine]||engines.ddg)[1]+encodeURIComponent(q)
 }
 const mode=()=>innerWidth<820?'compact':state.layout
-let previousLayout
+let previousLayout,layoutWidth,layoutHeight,layoutScale
 function layout(){
- const m=mode(),t=active(),wide=m==='vertical',left=wide?240:8,top=m==='horizontal'?90:48
- const page={x:left,y:top,w:innerWidth-left-8,h:innerHeight-top-8}
+ const m=mode(),t=active(),all=shown(t),wide=m==='vertical',left=wide?240:8,top=m==='horizontal'?90:48
+ layoutWidth=innerWidth;layoutHeight=innerHeight;layoutScale=devicePixelRatio
+ const page={x:left,y:top,w:layoutWidth-left-8,h:layoutHeight-top-8}
  const covered=full&&t?.url
- $('ring').hidden=covered||shown().length<2
+ $('ring').hidden=covered||all.length<2
  // The address bar docks in the toolbar, or sits in the middle of a blank tab.
  const from=Math.max(left,156),room=innerWidth-from-($('loads').hidden?228:264),blank=!t?.url
  const w=blank?Math.min(620,page.w-48):Math.min(620,room),spot=blank
@@ -272,7 +281,7 @@ function layout(){
  const visible=[],regions=[]
  const put=(t,x,y,w,h,r=10)=>{
   if(!t?.url||t.crashed||t.insecure)return
-  if(!living.has(t.id)){living.add(t.id);t.zoom=1;t.servo=wantsServo(t)}
+  if(!living.has(t.id)){living.set(t.id,t);t.zoom=1;t.servo=wantsServo(t)}
   const at=visible.findIndex(v=>v.id===t.id);if(at>=0)visible.splice(at,1)
   visible.push({id:t.id,container:t.container,url:t.url,x,y,w,h,servo:t.servo})
   regions.push([x,y,w,h,r,false])
@@ -282,7 +291,7 @@ function layout(){
  if(covered)put(t,0,0,innerWidth,innerHeight,0)
  else{
   // Two side by side, a third under the second, a fourth under the first.
-  const all=shown(),n=all.length,half=(page.w-8)/2,tall=(page.h-8)/2
+  const n=all.length,half=(page.w-8)/2,tall=(page.h-8)/2
   all.forEach((o,i)=>{
    const x=page.x+(i%3?half+8:0),y=page.y+(i>1?tall+8:0),w=n>1?half:page.w,h=n<3||n===3&&!i?page.h:tall
    put(o,x,y,w,h)
@@ -304,6 +313,12 @@ function layout(){
  if(geometry===previousLayout)return
  previousLayout=geometry
  send('layout',{visible,regions})
+ // A link can open a different tab or container. Discard only the unused
+ // blank, even when the new page lives in a separate WebView2 environment.
+ if(warmId&&!state.extension&&t?.url&&visible.some(v=>v.id===t.id)){
+  if(warmId===t.id){clearTimeout(expireTimer);warmId=null}
+  else releasePrepared()
+ }
 }
 let anchor
 function placePanel(spot){
@@ -332,7 +347,10 @@ function makeRow(tab){
   e.preventDefault()
   if(dragged===tab)return
   const a=state.tabs.indexOf(dragged),b=state.tabs.indexOf(tab)
-  state.tabs.splice(b,0,...state.tabs.splice(a,1));if(tab.pin)dragged.pin=true;else unpin(dragged);dragged.group=tab.group;render()
+  if(a<0||b<0)return
+  state.tabs.splice(b,0,...state.tabs.splice(a,1))
+  if(tab.pin)pinTab(dragged);else{unpin(dragged);dragged.group=tab.group}
+  render()
  }
  return r
 }
@@ -340,13 +358,18 @@ let dragged
 function updateRow(tab){
  const r=tabRows.get(tab)
  if(!r)return
- const mark=[tab.title,tab.url,tab.container,tab.id===state.active,tab.sleep,tab.pin,tab.audio,tab.muted,tab.loading,tab.agent,tab.group,state.icons[host(tab.url)]?.length].join('|')
- if(r.mark===mark)return
- r.mark=mark
+ const selected=tab.id===state.active,old=r.mark
+ const domain=old&&old.url===tab.url?old.domain:host(tab.url),image=state.icons[domain]
+ if(!old||old.selected!==selected)r.classList.toggle('active',selected)
+ if(old&&old.title===tab.title&&old.url===tab.url&&old.container===tab.container&&
+    old.sleep===tab.sleep&&old.pin===tab.pin&&old.audio===tab.audio&&old.muted===tab.muted&&
+    old.loading===tab.loading&&old.agent===tab.agent&&old.group===tab.group&&old.image===image){
+  old.selected=selected;return
+ }
+ const {title,url,container,sleep,pin,audio,muted,loading,agent,group}=tab
+ r.mark={title,url,container,sleep,pin,audio,muted,loading,agent,group,selected,domain,image}
  const main=r.firstElementChild,name=tab.title||(tab.url?pretty(tab.url):'New tab')
- const look=[tab.loading,host(tab.url),(state.icons[host(tab.url)]||'').length].join()
- if(r.dataset.look!==look){
-  r.dataset.look=look
+ if(!old||old.loading!==loading||old.domain!==domain||old.image!==image){
   main.querySelector('.fav')?.remove()
   main.prepend(tab.loading?node('span','','fav spin'):favicon(tab.url))
  }
@@ -355,7 +378,6 @@ function updateRow(tab){
  main.title=tab.url?name+'\n'+pretty(tab.url):name
  box.textContent=tab.agent?'Agent':tab.container;box.hidden=!tab.agent&&tab.container==='default'
  r.classList.toggle('agent',!!tab.agent);r.classList.toggle('member',!!tab.group&&!tab.pin)
- r.classList.toggle('active',tab.id===state.active)
  r.classList.toggle('sleep',!!tab.sleep);r.classList.toggle('pinned',!!tab.pin)
  const sound=r.children[1];sound.hidden=!tab.audio&&!tab.muted
  paint(sound,tab.muted?'mute':'sound');sound.title=tab.muted?'Unmute tab':'Mute tab'
@@ -372,7 +394,7 @@ function toolbar(){
  $('loads').title=busy?`Downloads (${busy} running)`:'Downloads (Ctrl+'+state.keys.Downloads+')'
  const marked=state.bookmarks.some(b=>b[1]===url)
  $('star').classList.toggle('on',marked);$('star').title=marked?'Remove bookmark (Ctrl+D)':'Bookmark this page (Ctrl+D)'
- $('shield').title='Ad blocking: '+(t?.url&&state.paused.includes(host(t.url))?'off for this site':state.extension?'uBlock Origin extension':state.full?'full':'basic')
+ $('shield').title='Ad blocking: '+(t?.url&&state.paused.includes(host(t.url))?'off for this site':state.extension&&!t?.servo?'uBlock Origin extension':state.full?'full':'basic')
  pill.classList.toggle('on',!!url)
  if(document.activeElement!==address)address.value=pretty(url)
 }
@@ -381,6 +403,14 @@ const connection=url=>isFile(url)?'File on this PC':/^https:/i.test(url)?'Connec
 let lastSpaces,lastLook
 const groups=(space=state.space)=>[...new Set(state.tabs.filter(t=>t.space===space&&t.group).map(t=>t.group))]
 const foldKey=name=>state.space+'\n'+name
+function moveWorkspaceFolds(from,to){
+ const prefix=from+'\n'
+ for(const key of Object.keys(state.folded)){
+  if(!key.startsWith(prefix))continue
+  if(to)state.folded[to+'\n'+key.slice(prefix.length)]=state.folded[key]
+  delete state.folded[key]
+ }
+}
 const heads=new Map()
 // A group is a name that tabs of one workspace share. Its heading comes before its first tab.
 function groupHead(name,count){
@@ -394,24 +424,33 @@ function groupHead(name,count){
   heads.set(key,h)
  }
  const h=heads.get(key),b=h.firstChild,fold=!!state.folded[key]
- b.children[2].textContent=name;b.children[3].textContent=count;b.title=name;b.setAttribute('aria-expanded',!fold);h.classList.toggle('fold',fold)
+ if(b.title!==name){b.children[2].textContent=name;b.title=name}
+ if(h.count!==count){b.children[3].textContent=count;h.count=count}
+ if(h.fold!==fold){b.setAttribute('aria-expanded',!fold);h.classList.toggle('fold',fold);h.fold=fold}
  return h
 }
 function grouped(list){
- const out=[],done=new Set()
+ const members=new Map()
+ for(const t of list)if(t.group){
+  if(!members.has(t.group))members.set(t.group,[])
+  members.get(t.group).push(t)
+ }
+ if(!members.size)return list
+ const out=[]
  for(const t of list){
   if(!t.group){out.push(t);continue}
-  if(done.has(t.group))continue
-  done.add(t.group)
-  const all=list.filter(o=>o.group===t.group)
+  const all=members.get(t.group)
+  if(!all)continue
+  members.delete(t.group)
   out.push(groupHead(t.group,all.length),...state.folded[foldKey(t.group)]?all.filter(o=>o.id===state.active):all)
  }
  return out
 }
+function pinTab(t){delete t.group;t.pin=true}
 // A tab from every workspace stays in the one where it is unpinned.
 function unpin(t){if(t.all)t.space=state.space;t.pin=t.all=false}
 function pinEverywhere(t){
- delete t.group;t.pin=t.all=true
+ pinTab(t);t.all=true
  state.tabs.splice(state.tabs.indexOf(t),1);state.tabs.splice(state.tabs.findLastIndex(o=>o.all)+1,0,t)
  render()
 }
@@ -424,11 +463,20 @@ function join(t,name){
  render()
 }
 function groupMenu(name,e){
- const all=()=>local().filter(t=>t.group===name)
- list([e.clientX,e.clientY],['edit','Rename',()=>ask('Rename group',to=>{to=to.slice(0,40);for(const t of all())t.group=to;render()},'','Rename',name)],
+ const all=()=>local().filter(t=>!t.pin&&t.group===name)
+ list([e.clientX,e.clientY],['edit','Rename',()=>ask('Rename group',to=>{
+  to=to.slice(0,40)
+  if(to===name)return
+  const key=foldKey(name)
+  // When merging groups, keep the destination's expanded or collapsed state.
+  if(state.folded[key]&&!groups().includes(to))state.folded[foldKey(to)]=true
+  delete state.folded[key]
+  for(const t of all())t.group=to
+  render()
+ },'','Rename',name)],
  ['moon','Put to sleep',()=>{for(const t of all())if(!shown().includes(t)&&!t.agent&&living.has(t.id))hibernate(t);render()}],
  ['archive','Archive tabs',()=>archive(all())],
- ['group','Ungroup',()=>{for(const t of all())delete t.group;render()}],'-',['stop','Close tabs',()=>{for(const t of all())closeTab(t.id)},0,'danger'])
+ ['group','Ungroup',()=>{for(const t of all())delete t.group;render()}],'-',['stop','Close tabs',()=>closeTabs(all()),0,'danger'])
 }
 const newGroup=t=>ask('New group',s=>join(t,s.slice(0,40)),'Name, such as Trip','Create')
 // Archived tabs are [title, address, date, workspace, group, container].
@@ -442,21 +490,56 @@ function archive(tabs){
  if(!active()){const last=local().sort((a,b)=>(b.used||0)-(a.used||0))[0];if(last)select(last.id);else fresh()}else render()
 }
 function unarchive(e){
- state.archive.splice(state.archive.indexOf(e),1)
+ const index=state.archive.indexOf(e)
+ if(index<0)return
+ state.archive.splice(index,1)
  const [title,url,,space,group,container]=e,t={id:++next,url,title,container:container||'default',space:state.spaces.includes(space)?space:state.space,pin:false}
  state.tabs.push(t);if(group)join(t,group);select(t.id)
 }
 // A page that is loaded may hold unsent text, so only sleeping tabs are put away.
 function archiveUnused(){
  if(privateMode||!state.archiveDays)return
- for(const t of state.tabs)t.used||=Date.now()
- const old=state.tabs.filter(t=>t.url&&!shown().includes(t)&&!t.pin&&!t.agent&&!living.has(t.id)&&Date.now()-t.used>state.archiveDays*864e5)
+ const visible=shown(),now=Date.now()
+ for(const t of state.tabs)t.used||=now
+ const old=state.tabs.filter(t=>t.url&&!visible.includes(t)&&!t.pin&&!t.agent&&!living.has(t.id)&&now-t.used>state.archiveDays*864e5)
  if(!old.length)return
  archive(old);toast(old.length===1?'1 unused tab archived':`${old.length} unused tabs archived`,'View',()=>library('archive'))
+}
+let renderedMode
+// Most updates only change selection or activity. Leave the existing DOM
+// order alone until tabs move, switch workspaces or acquire groups or pins.
+let plainTabs,plainStrip
+function renderTabs(flat){
+ const tabs=local()
+ if(plainTabs&&plainStrip===flat&&plainTabs.length===tabs.length&&
+    tabs.every((t,i)=>t===plainTabs[i]&&!t.pin&&!t.group)){
+  for(const t of tabs)updateRow(t)
+  return
+ }
+ const pins=tabs.filter(t=>t.pin),rest=tabs.filter(t=>!t.pin),keep=new Set(tabs)
+ for(const [tab,r] of tabRows)if(!keep.has(tab)){r.remove();tabRows.delete(tab)}
+ const fill=(box,list)=>{
+  list.forEach((tab,i)=>{
+   let r=tab
+   if(!(tab instanceof Node)){
+    if(!tabRows.has(tab))tabRows.set(tab,makeRow(tab))
+    updateRow(tab)
+    r=tabRows.get(tab)
+   }
+   if(box.children[i]!==r)box.insertBefore(r,box.children[i]||null)
+  })
+  while(box.children.length>list.length)box.lastChild.remove()
+ }
+ const rows=grouped(rest)
+ if(flat)fill($('strip'),[...pins,...rows]);else{fill($('pins'),pins);fill($('tabs'),rows)}
+ for(const [key,h] of heads)if(!h.isConnected)heads.delete(key)
+ plainStrip=flat
+ plainTabs=!pins.length&&rows===rest?tabs:null
 }
 function render(){
  panes=panes.filter(id=>state.tabs.some(t=>t.id===id));if(panes.length<2)panes=[]
  const t=active(),m=mode()
+ renderedMode=m
  const [h,c]=tints[privateMode?'Iris':state.tints[state.space]]||tints[Object.keys(tints)[state.spaces.indexOf(state.space)%6]]
  const root=document.documentElement.style
  const scheme=privateMode?'dark':{light:'light',dark:'dark'}[state.theme]||'light dark',look=[h,c,scheme].join()
@@ -474,35 +557,36 @@ function render(){
   lastSpaces=key
   $('dots').replaceChildren(...state.spaces.map(s=>{const b=btn('',()=>space(s),s===state.space?'on':'');b.append(node('i',''));b.title=s;b.setAttribute('aria-label','Workspace '+s);return b}),iconBtn('plus','New workspace',newSpace))
  }
- const flat=m==='horizontal',tabs=local(),pins=tabs.filter(t=>t.pin),rest=tabs.filter(t=>!t.pin),keep=new Set(tabs)
- for(const [tab,r] of tabRows)if(!keep.has(tab)){r.remove();tabRows.delete(tab)}
- const fill=(box,list)=>{
-  list.forEach((tab,i)=>{
-   if(tab instanceof Node){if(box.children[i]!==tab)box.insertBefore(tab,box.children[i]||null);return}
-   if(!tabRows.has(tab))tabRows.set(tab,makeRow(tab))
-   updateRow(tab)
-   const r=tabRows.get(tab)
-   if(box.children[i]!==r)box.insertBefore(r,box.children[i]||null)
-  })
-  while(box.children.length>list.length)box.lastChild.remove()
- }
- const rows=grouped(rest)
- if(flat)fill($('strip'),[...pins,...rows]);else{fill($('pins'),pins);fill($('tabs'),rows)}
+ renderTabs(m==='horizontal')
  toolbar()
  if(!t?.url)home()
- agentBar();layout();save()
+ agentBar();layout();save();scheduleSleepCheck()
 }
-let lastHome
-function home(){
+let lastHome,homeUrls=[],homeSites=[]
+function frequentSites(){
+ const pins=Math.min(8,state.bookmarks.length),count=pins+Math.min(300,state.history.length)
+ const urlAt=i=>i<pins?state.bookmarks[i][1]:state.history[i-pins][1]
+ if(homeUrls.length===count&&homeUrls.every((url,i)=>url===urlAt(i)))return homeSites
+ homeUrls=Array.from({length:count},(_,i)=>urlAt(i))
  const seen=new Map()
- for(const [title,url] of [...state.bookmarks.slice(0,8),...state.history.slice(0,300)]){const h=host(url);if(h&&!seen.has(h))seen.set(h,[h,new URL(url).origin+'/',0]);if(h)seen.get(h)[2]++}
- const sites=[...seen.values()].sort((a,b)=>b[2]-a[2]).slice(0,8)
+ for(const url of homeUrls){const h=host(url);if(h&&!seen.has(h))seen.set(h,[h,new URL(url).origin+'/',0]);if(h)seen.get(h)[2]++}
+ homeSites=[...seen.values()].sort((a,b)=>b[2]-a[2]).slice(0,8)
+ return homeSites
+}
+function home(){
+ const sites=frequentSites()
  const hour=new Date().getHours(),greeting=privateMode?'Private window':hour<5?'Up late?':hour<12?'Good morning':hour<18?'Good afternoon':'Good evening'
- const key=JSON.stringify([sites,greeting,sites.map(s=>(state.icons[s[0]]||'').length)])
+ const key=JSON.stringify([sites,greeting])
  if(key===lastHome)return
  lastHome=key
  $('home').firstElementChild.textContent=greeting
- $('sites').replaceChildren(...sites.map(([h,url])=>{const b=btn('',()=>open(url));b.append(favicon(url),node('span',h));b.title=url;return b}))
+ $('sites').replaceChildren(...sites.map(([h,url])=>{
+  const b=btn('',()=>open(url))
+  // Start the renderer on intent, without contacting the destination.
+  b.onpointerenter=()=>prepareBlank(true)
+  b.onfocus=()=>prepareBlank(true)
+  b.append(favicon(url),node('span',h));b.title=url;return b
+ }))
  const tip=$('tip');tip.replaceChildren()
  if(privateMode)tip.textContent='History, bookmarks and tabs from this window are not saved.'
  else for(const [k,name] of [['!w','Wikipedia'],['!gh','GitHub'],['!yt','YouTube']])tip.append(node('kbd',k),' '+name+'\u2003')
@@ -514,22 +598,30 @@ const wantsServo=t=>servoHere&&state.web==='servo'&&!t.web&&/^https:|^http:\/\/(
 function useWeb(t,url=t.url,remember=true){
  if(remember){const h=host(url);if(h&&!state.webSites.includes(h))state.webSites.push(h)}
  else t.web=true
- drop(t.id);t.url=url;t.loading=false;save();render()
+ drop(t.id);t.url=url;t.crashed=t.loading=false;save();render()
 }
 function useServo(t){
  state.webSites=state.webSites.filter(h=>h!==host(t.url));t.web=false
  drop(t.id);save();render()
 }
 function dismiss(){if(peek)drop(peek.id);peek=null;$('glance').hidden=true}
-function shut(){panel.hidden=true;anchor=null;showSites=null}
+function shut(){
+ panel.hidden=true;anchor=null;showSites=null
+ // Library rows and their handlers can hold whole histories after dismissal.
+ if(panel.childElementCount)panel.replaceChildren()
+ suggestions=[];selected=-1
+}
 function select(id){
+ const t=tabById(id)
+ if(!t)return
  dismiss();shut();address.blur();reveal=false
  const from=active()
- state.active=id;const t=active(),now=shown();t.used=Date.now()
+ state.active=id
+ if(!t.all)state.space=t.space
+ const now=shown();t.used=Date.now()
  if(from&&!now.includes(from)&&from.audio&&state.mini!==false){from.mini=true;send('mini',{id:from.id,on:true})}
  for(const o of now){if(o.mini){o.mini=false;send('mini',{id:o.id,on:false})}o.sleep=false}
  if(from&&from!==t)from.used=Date.now()
- if(!t.all)state.space=t.space
  render()
  if(t.url)send('page',{id})
 }
@@ -541,13 +633,23 @@ function fresh(url='',container=active()?.container||'default'){
 }
 function closeTab(id){
  const t=state.tabs.find(t=>t.id===id)
- if(!t)return
- if(t.agent){t.agent='';send('agent-stop')}
- if(t.url&&!privateMode){closed.unshift(t);closed.length=Math.min(20,closed.length)}
- const beside=shown().find(o=>o!==t)
- drop(id);Object.assign(t,{loading:false,audio:false,back:false,forward:false})
- state.tabs=state.tabs.filter(t=>t.id!==id)
- if(id===state.active){const last=beside||local().sort((a,b)=>(b.used||0)-(a.used||0))[0];if(last)select(last.id);else fresh()}
+ if(t)closeTabs([t])
+}
+function removeTabs(gone){
+ for(const t of gone){
+  if(t.agent){t.agent='';send('agent-stop')}
+  // Keep a one-page WebView2 fallback for Undo, without persisting it across restarts.
+  if(t.url&&!privateMode){closed.unshift({...savedTab(t),web:t.web});if(closed.length>20)closed.pop()}
+  drop(t.id)
+ }
+ state.tabs=state.tabs.filter(t=>!gone.has(t))
+}
+function closeTabs(tabs,keep){
+ // Select once, after removing the whole batch, so closing a group cannot wake its tabs.
+ const gone=new Set(tabs),beside=shown().find(t=>!gone.has(t))
+ removeTabs(gone)
+ if(keep)select(keep.id)
+ else if(!active()){const last=beside||local().sort((a,b)=>(b.used||0)-(a.used||0))[0];if(last)select(last.id);else fresh()}
  else render()
 }
 function reopen(){const t=closed.shift();if(!t){toast('No closed tabs to reopen');return}if(!state.spaces.includes(t.space))t.space=state.space;t.id=++next;state.tabs.push(t);select(t.id)}
@@ -593,12 +695,16 @@ function ask(title,fn,placeholder='',action='Continue',value=''){
  const h=node('h2',title);h.style.cssText='padding:10px 10px 12px;font-size:15px'
  show('ask',null,h,box);e.focus();e.select()
 }
+function clearToast(){
+ clearTimeout(toastTimer)
+ const e=$('toast');e.hidden=true;e.replaceChildren()
+}
 function toast(text,action,fn){
  const e=$('toast');clearTimeout(toastTimer)
  e.replaceChildren(node('span',text,'grow'));e.classList.toggle('plain',!action)
- if(action)e.append(btn(action,()=>{e.hidden=true;fn();layout()},'soft'))
+ if(action)e.append(btn(action,()=>{clearToast();fn();layout()},'soft'))
  e.hidden=false;layout()
- toastTimer=setTimeout(()=>{e.hidden=true;layout()},action?7000:3500)
+ toastTimer=setTimeout(()=>{clearToast();layout()},action?7000:3500)
 }
 function space(name){
  if(!state.spaces.includes(name))state.spaces.push(name)
@@ -622,19 +728,21 @@ function spaceMenu(){
  ['edit','Rename',()=>ask('Rename workspace',to=>{
   to=to.slice(0,40);if(state.spaces.includes(to)){if(to!==name)toast('That name is already used');return}
   state.spaces[state.spaces.indexOf(name)]=to;state.tints[to]=state.tints[name];delete state.tints[name]
+  moveWorkspaceFolds(name,to)
   for(const t of state.tabs)if(t.space===name)t.space=to
   state.space=to;render()
  },'','Rename',name)],
  state.spaces.length>1&&['bin',count?`Delete and close ${count} tab${count>1?'s':''}`:'Delete workspace',()=>{
-  for(const t of own()){drop(t.id);if(t.url&&!privateMode)closed.unshift(t)}
-  state.tabs=state.tabs.filter(t=>t.space!==name||t.all);state.spaces=state.spaces.filter(s=>s!==name);for(const t of state.tabs)if(t.space===name)t.space=state.spaces[0];delete state.tints[name]
+  removeTabs(new Set(own()))
+  moveWorkspaceFolds(name)
+  state.spaces=state.spaces.filter(s=>s!==name);for(const t of state.tabs)if(t.space===name)t.space=state.spaces[0];delete state.tints[name]
   space(state.spaces[0])
  },0,'danger'])
  const box=swatches();box.style.padding='8px 10px 12px';panel.prepend(box);layout()
 }
 function copy(text,done){const a=node('textarea',text);document.body.append(a);a.select();document.execCommand('copy');a.remove();toast(done)}
 function tabMenu(t,e){
- list([e.clientX,e.clientY],['pin',t.pin?'Unpin':'Pin',()=>{if(t.pin)unpin(t);else t.pin=true;render()}],
+ list([e.clientX,e.clientY],['pin',t.pin?'Unpin':'Pin',()=>{if(t.pin)unpin(t);else pinTab(t);render()}],
  !t.all&&!t.agent&&['pin','Pin in every workspace',()=>pinEverywhere(t)],
  canAdd(t)&&['split','Add to split view',()=>addPane(t)],
  shown().length>1&&shown().includes(t)&&['split','Remove from split view',()=>{unsplit(t.id);render()}],
@@ -645,7 +753,7 @@ function tabMenu(t,e){
  t.group&&['undo','Remove from group',()=>join(t)],
  t.id!==state.active&&t.url&&!t.agent&&['archive','Archive',()=>archive([t])],
  ...state.spaces.filter(s=>s!==t.space&&!t.all).map(s=>['move','Move to '+s,()=>{t.space=s;unsplit(t.id);if(t.id===state.active){const last=local()[0];if(last)select(last.id);else fresh()}else render()}]),
- '-',['stop','Close',()=>closeTab(t.id),state.keys.Close],local().length>1&&['stop','Close other tabs',()=>{for(const o of local())if(o!==t&&!o.pin&&!o.agent)closeTab(o.id);select(t.id)}])
+ '-',['stop','Close',()=>closeTab(t.id),state.keys.Close],local().length>1&&['stop','Close other tabs',()=>closeTabs(local().filter(o=>o!==t&&!o.pin&&!o.agent),t)])
 }
 function bookmark(){
  const t=active();if(!t.url)return
@@ -705,7 +813,7 @@ function merge(lists){
 const size=n=>{const i=n<1e3?0:Math.min(4,Math.floor(Math.log10(n)/3));return (n/1e3**i).toFixed(i&&n/1e3**i<100?1:0)+' '+['B','KB','MB','GB','TB'][i]}
 const fileName=d=>d.path.split(/[\\/]/).pop()
 const progress=d=>({done:size(d.got),failed:d.cancelled?'Cancelled':'Did not finish'})[d.state]||(d.state==='paused'?'Paused, ':'')+size(d.got)+(d.total>0?' of '+size(d.total):'')
-function downloadRow(d){
+function downloadRow(d,refresh){
  const r=node('div','','entry'),b=btn('',()=>{if(d.state==='done')send('file',{path:d.path})},'grow'),act=(art,title,act)=>iconBtn(art,title,()=>send('transfer',{id:d.id,act}),'mini')
  b.style.display='flex';b.title=d.path+'\n'+d.url;b.append(favicon(d.url),node('span',fileName(d),'grow'),node('span',progress(d),'dim'));r.dataset.download=d.id;r.append(b)
  if(d.state==='active')r.append(act('pause','Pause','pause'))
@@ -713,15 +821,25 @@ function downloadRow(d){
  if(d.state==='active'||d.state==='paused')r.append(iconBtn('stop','Cancel',()=>{d.cancelled=true;send('transfer',{id:d.id,act:'cancel'})},'mini'))
  else{
   if(d.state==='done')r.append(iconBtn('folder','Show in folder',()=>send('file',{path:d.path,show:true}),'mini'))
-  r.append(iconBtn('bin','Remove from this list',()=>{state.downloads.splice(state.downloads.indexOf(d),1);save();r.remove();toolbar()},'mini'))
+  r.append(iconBtn('bin','Remove from this list',()=>{
+   const i=state.downloads.indexOf(d)
+   if(i!==-1)state.downloads.splice(i,1)
+   save();refresh();toolbar();layout()
+  },'mini'))
  }
  return r
 }
+const unfinished=d=>d.state==='active'||d.state==='paused'
 function transfer(i){
  let d=state.downloads.find(d=>d.id===i.id)
  const was=d?.state
- if(!d){d={at:Date.now(),live:true};state.downloads.unshift(d);state.downloads.length=Math.min(200,state.downloads.length)}
+ if(!d){d={at:Date.now(),live:true};state.downloads.unshift(d)}
  Object.assign(d,i)
+ // Never discard the controls for a running or resumable transfer to cap the list.
+ if(was!==d.state&&state.downloads.length>200){
+  const oldest=state.downloads.findLastIndex(item=>!unfinished(item))
+  if(oldest>=0)state.downloads.splice(oldest,1)
+ }
  const open=!panel.hidden&&panel.dataset.view==='downloads'
  if(was===d.state){const e=open&&panel.querySelector(`[data-download="${d.id}"] .dim`);if(e)e.textContent=progress(d);return}
  save();toolbar()
@@ -732,45 +850,96 @@ function transfer(i){
  layout()
 }
 // Closing the window would stop a running download.
-function leave(go){if(state.downloads.some(d=>d.state==='active'))toast('A download is still running','Close anyway',go);else go()}
-const day=at=>{if(!at)return 'Earlier';const days=Math.round((new Date().setHours(0,0,0,0)-new Date(at).setHours(0,0,0,0))/864e5);return days<1?'Today':days<2?'Yesterday':new Date(at).toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long'})}
+function leave(go){if(state.downloads.some(unfinished))toast('Closing will stop unfinished downloads','Close anyway',go);else go()}
+let dateFormat
+function day(at){
+ if(!at)return 'Earlier'
+ const days=Math.round((new Date().setHours(0,0,0,0)-new Date(at).setHours(0,0,0,0))/864e5)
+ if(!Number.isFinite(days))return 'Earlier'
+ if(days<2)return days<1?'Today':'Yesterday'
+ dateFormat??=new Intl.DateTimeFormat(undefined,{weekday:'long',day:'numeric',month:'long'})
+ return dateFormat.format(new Date(at))
+}
+function clearHistory(){
+ const old=state.history
+ state.history=[]
+ render();library('history')
+ toast('History cleared','Undo',()=>{
+  // Keep visits made while Undo was available, including newer visits to the same URL.
+  const seen=new Set(state.history.map(e=>e[1]))
+  state.history=state.history.concat(old.filter(e=>!seen.has(e[1]))).slice(0,2000)
+  render()
+  if(!panel.hidden&&panel.dataset.view==='history')library('history',panel.querySelector('input').value)
+ })
+}
 function library(key,query='',folder=''){
- const entries=state[key],find=node('input','','field grow'),out=node('div',''),seg=node('div','','seg')
+ const find=node('input','','field grow'),out=node('div',''),seg=node('div','','seg')
+ let rows=new Map(),action
+ if(key==='history')action=btn('Clear history',clearHistory,'soft')
+ if(key==='bookmarks')action=btn('Export…',()=>send('pick',{what:'export',html:exportBookmarks()}),'soft')
+ if(key==='downloads')action=btn('Clear list',()=>{state.downloads=state.downloads.filter(unfinished);save();library('downloads');toolbar()},'soft')
+ const more=node('p','Showing the first 200. Search to narrow the list.','empty')
  for(const [k,name] of [['bookmarks','Bookmarks'],['history','History'],['downloads','Downloads'],['archive','Archive']])seg.append(btn(name,()=>library(k,find.value),k===key?'on':''))
  find.placeholder='Search '+key;find.setAttribute('aria-label',find.placeholder);find.value=query
  const fill=()=>{
   const q=find.value.trim().toLowerCase(),hits=[]
+  if(action)action.hidden=key==='downloads'?!state.downloads.some(d=>d.state==='done'||d.state==='failed'):!state[key].length
   const text=key==='downloads'?d=>fileName(d)+' '+d.url:e=>e[0]+' '+e[1],here=key==='bookmarks'&&!q
-  for(const e of entries){if(here?(e[2]||'')===folder:!q||text(e).toLowerCase().includes(q))hits.push(e);if(hits.length>200)break}
-  let group;out.replaceChildren()
+  for(const e of state[key]){if(here?(e[2]||'')===folder:!q||text(e).toLowerCase().includes(q))hits.push(e);if(hits.length>200)break}
+  const nextRows=new Map(),content=[]
+  let group
   if(here){
-   if(folder)out.append(btn(folder,()=>library('bookmarks','',folder.split(' / ').slice(0,-1).join(' / ')),'','back'))
-   out.append(...subfolders(folder).map(folderRow))
+   if(folder)content.push(btn(folder,()=>library('bookmarks','',folder.split(' / ').slice(0,-1).join(' / ')),'','back'))
+   content.push(...subfolders(folder).map(folderRow))
   }
   for(const e of hits.slice(0,200)){
-   if(key==='downloads'){out.append(downloadRow(e));continue}
-   if((key==='history'||key==='archive')&&group!==day(e[2]))out.append(node('h3',group=day(e[2])))
+   if(key==='downloads'){content.push(downloadRow(e,fill));continue}
+   if(key==='history'||key==='archive'){
+    const label=day(e[2])
+    if(group!==label){
+     const heading=out.children[content.length]
+     content.push(heading?.tagName==='H3'&&heading.textContent===label?heading:node('h3',label))
+     group=label
+    }
+   }
+   const cached=rows.get(e),image=state.icons[host(e[1])]
+   if(cached&&cached.image===image&&cached.title===e[0]&&cached.url===e[1]){
+    nextRows.set(e,cached);content.push(cached.row);continue
+   }
    const r=node('div','','entry'),b=btn('',()=>key==='archive'?unarchive(e):open(e[1]),'grow');b.style.display='flex'
    const name=node('span',e[0],'grow');b.append(favicon(e[1]),name,node('span',host(e[1]),'dim'));b.title=e[1]
    r.append(b,iconBtn('peek','Preview',()=>glance(e[1]),'mini'))
    if(key==='bookmarks')r.append(iconBtn('folder','Move to a folder',ev=>moveBookmark(e,[ev.clientX,ev.clientY]),'mini'))
-   r.append(iconBtn('bin','Remove',()=>{entries.splice(entries.indexOf(e),1);save();r.remove()},'mini'));out.append(r)
+   r.append(iconBtn('bin','Remove',()=>{
+    // Background navigation replaces the history array and title updates replace rows.
+    const entries=state[key],i=key==='history'?entries.findIndex(h=>h[1]===e[1]):entries.indexOf(e)
+    if(i!==-1)entries.splice(i,1)
+    fill();save();toolbar()
+    if(!active()?.url)home()
+    layout()
+   },'mini'))
+   nextRows.set(e,{row:r,title:e[0],url:e[1],image});content.push(r)
   }
+  rows=nextRows
+  if(hits.length>200)content.push(more)
+  // Consecutive prefixes often match the same visible rows. Moving them
+  // through a fragment would still invalidate layout and reset focus.
+  if(out.childElementCount!==content.length||content.some((el,i)=>out.children[i]!==el))out.replaceChildren(...content)
   if(!hits.length&&!(here&&out.children.length))out.append(node('p',q?`Nothing matches “${find.value.trim()}”.`:key==='history'?'Pages you visit will appear here.':key==='downloads'?'Files you download will appear here.':key==='archive'?'Tabs you have not used for a while move here.':'Press Ctrl+'+state.keys.Bookmark+' on a page to bookmark it.','empty'))
-  if(hits.length>200)out.append(node('p','Showing the first 200. Search to narrow the list.','empty'))
  }
  find.oninput=fill;fill()
  const bar=node('div','');bar.style.cssText='display:flex;gap:10px;padding-bottom:12px';bar.append(seg,find)
- if(key==='history'&&entries.length)bar.append(btn('Clear history',()=>{const old=state.history;state.history=[];lastHome='';library('history');save();toast('History cleared','Undo',()=>{state.history=old;save();if(!panel.hidden)library('history')})},'soft'))
- if(key==='bookmarks'&&entries.length)bar.append(btn('Export…',()=>send('pick',{what:'export',html:exportBookmarks()}),'soft'))
- if(key==='downloads'&&entries.some(d=>d.state==='done'||d.state==='failed'))bar.append(btn('Clear list',()=>{state.downloads=state.downloads.filter(d=>d.state==='active'||d.state==='paused');save();library('downloads');toolbar()},'soft'))
+ if(action)bar.append(action)
  sheet('Library',bar,out);panel.dataset.view=key;find.focus()
 }
 function glance(url){
  dismiss();peek={id:++next,url,container:active().container,space:state.space,pin:false}
  shut();render();send('page',{id:peek.id})
 }
-const recent=()=>local().filter(t=>t.url&&!shown().includes(t)).sort((a,b)=>(b.used||0)-(a.used||0))
+function recent(){
+ const visible=shown()
+ return local().filter(t=>t.url&&!visible.includes(t)).sort((a,b)=>(b.used||0)-(a.used||0))
+}
 // Starts from the open page, or from the split it belongs to.
 const base=()=>panes.includes(state.active)?panes:[state.active]
 const canAdd=t=>!!t.url&&!!active().url&&!shown().includes(t)&&base().length<4
@@ -893,8 +1062,9 @@ function clearSheet(){
 function clearData(seconds,what){
  const since=seconds?Date.now()-seconds*1000:0,old=at=>since&&(at||0)<since
  if(what.history){
+  clearToast()
   state.history=state.history.filter(h=>old(h[2]));state.log=state.log.filter(l=>old(l[2]));closed=closed.filter(t=>old(t.used))
-  state.downloads=state.downloads.filter(d=>d.state==='active'||d.state==='paused'||old(d.at))
+  state.downloads=state.downloads.filter(d=>unfinished(d)||old(d.at))
   // Site icons would show where you have been.
   const seen=new Set([...state.history,...state.bookmarks,...state.archive].map(e=>host(e[1])).concat(state.tabs.map(t=>host(t.url))))
   for(const h of Object.keys(state.icons))if(!seen.has(h))delete state.icons[h]
@@ -955,7 +1125,7 @@ function agentEvent(v){
  if(v.tab){
   const id=++next,made={id,url:'',title:'Agent',container:'default',space:state.space,pin:false,used:Date.now(),agent:'on'}
   if(t)delete t.agent
-  state.tabs.push(made);living.add(id);send('agent-tab',{id})
+  state.tabs.push(made);living.set(id,made);send('agent-tab',{id})
   if(v.show)select(id)
  }
  if('handover' in v&&t){t.agent='paused';t.ask=v.handover?.trim().replace(/([^.!?])$/,'$1.')||'Your turn.'}
@@ -1052,24 +1222,42 @@ function saveTask(){
  send('agent-edit',draft)
 }
 function protect(on){state.extension=on;state.site||=on;save();send('consent',{enabled:on});restartPages()}
-function chooseEngine(web){state.web=web;for(const t of state.tabs)t.web=false;save();for(const t of state.tabs)if(!t.agent&&living.has(t.id)&&!!t.servo!==wantsServo(t))drop(t.id);render();if(web!=='servo')send('cool');prepareBlank(true)}
+function chooseEngine(web){
+ state.web=web
+ // A prepared WebView2 tab can keep a whole second browser running. Keep
+ // the extension warm, and leave all real pages (including fallbacks) alone.
+ if(web==='servo'&&servoHere&&!state.extension)releasePrepared()
+ for(const t of state.tabs)t.web=false
+ save()
+ for(const t of state.tabs)if(!t.agent&&living.has(t.id)&&!!t.servo!==wantsServo(t))drop(t.id)
+ render()
+ if(web!=='servo')send('cool')
+ // A quick switch back should not launch a renderer that will immediately
+ // shut down and compete with the next one for the same profile.
+ clearTimeout(engineTimer)
+ if(web==='servo'&&servoHere&&!state.extension){
+  const t=active()
+  if(t&&!t.url)engineTimer=setTimeout(()=>{if(active()===t)prepareBlank(true)},75)
+ }else prepareBlank(true)
+}
 function blockFully(on){state.full=on;sendPrefs();save();restartPages();refreshLists()}
 function pauseSite(t,off){
  const h=host(t.url);state.paused=state.paused.filter(s=>s!==h);if(off)state.paused.push(h)
  sendPaused();save();render();nav('reload')
 }
-const refreshLists=()=>{if(!privateMode&&state.updates!==false&&state.full&&!state.extension)send('lists')}
+const refreshLists=()=>{if(!privateMode&&state.updates!==false&&state.full&&(!state.extension||state.web==='servo'))send('lists')}
 // The native side closed every page. Drawing the layout opens them again.
 function restartPages(){
  previousLayout=null;living.clear()
  for(const t of state.tabs)t.ubo=t.loading=false
  render()
- clearTimeout(warmTimer);warmId=warming=null;prepareBlank(true)
+ clearTimeout(warmTimer);clearTimeout(expireTimer);warmId=warming=null;prepareBlank(true)
 }
 // Container settings need a live page view, so a blank tab gets one first.
 function engage(){
  const t=active()
  if(!living.has(t.id)&&warmId!==t.id){if(warmId)send('discard',{id:warmId});if(!t.url)warmId=t.id;send('prepare',{id:t.id,container:t.container})}
+ if(warmId===t.id)expirePrepared(t.id,30000)
  return t
 }
 const kinds={2:'Camera',1:'Microphone',3:'Location',4:'Notifications',9:'Play sound without a click',6:'Read the clipboard',7:'Several downloads at once',8:'Edit files you choose',5:'Motion sensors',10:'Installed fonts',11:'MIDI devices',12:'Window placement'}
@@ -1085,7 +1273,7 @@ function siteInfo(){
  const origin=originOf(t.url),h=node('h2',isFile(t.url)?'Local file':host(t.url)),out=node('div','')
  h.style.cssText='padding:10px 10px 2px;font-size:15px';out.style.padding='8px 10px 6px'
  const note=node('p',connection(t.url)+'.','dim');note.style.padding='0 10px'
- const fill=()=>{if(!isFile(t.url))out.replaceChildren(...(state.extension?[]:[setting('Ad blocking','Switch it off if this site does not work.',choice([[false,'Off'],[true,'On']],!state.paused.includes(host(t.url)),on=>pauseSite(t,!on)))]),...[2,1,3,4,9,6,7].map(k=>setting(kinds[k],'',permission(k,origin))),...(state.hidden[host(t.url)]?[setting('Removed elements','',btn(`Show ${state.hidden[host(t.url)].length} again`,()=>{delete state.hidden[host(t.url)];sendHidden();save();fill()},'soft'))]:[]));layout()}
+ const fill=()=>{if(!isFile(t.url))out.replaceChildren(...(state.extension&&!t.servo?[]:[setting('Ad blocking','Switch it off if this site does not work.',choice([[false,'Off'],[true,'On']],!state.paused.includes(host(t.url)),on=>pauseSite(t,!on)))]),...[2,1,3,4,9,6,7].map(k=>setting(kinds[k],'',permission(k,origin))),...(state.hidden[host(t.url)]?[setting('Removed elements','',btn(`Show ${state.hidden[host(t.url)].length} again`,()=>{delete state.hidden[host(t.url)];sendHidden();save();fill()},'soft'))]:[]));layout()}
  show('ask',below(pill),h,note,out);showSites=fill;fill();send('sites',{id:engage().id})
 }
 function allSites(){
@@ -1177,7 +1365,7 @@ function settings(){
  setting('Tabs','',choice([['vertical','Sidebar'],['horizontal','Top'],['compact','Hidden']],state.layout,later(v=>state.layout=v))),
  node('h3','Search and tabs'),
  setting('Search engine','',pick(Object.entries(engines).map(([k,v])=>[k,v[0]]),state.engine,v=>state.engine=v,'Search engine')),
- setting('Web engine',servoHere?'Servo is an independent engine written in Rust, still experimental. It has no process sandbox yet, and pages it cannot show open in WebView2 by themselves. Sign-ins, tasks and agents always use WebView2.':'WebView2 is in use. The Servo engine is not part of this copy of SearchIt.',...(servoHere?[choice([['webview','WebView2'],['servo','Servo']],state.web,chooseEngine)]:[])),
+ setting('Web engine',servoHere?'Servo is an independent engine written in Rust, still experimental. It has no process sandbox yet. Sign-ins stay in Servo, with separate cookies and no saved password autofill. Tasks and agents use WebView2.':'WebView2 is in use. The Servo engine is not part of this copy of SearchIt.',...(servoHere?[choice([['webview','WebView2'],['servo','Servo']],state.web,chooseEngine)]:[])),
  ...(state.webSites.length?[setting('Sites that use WebView2',state.webSites.join(', '),btn('Clear',e=>{state.webSites=[];save();e.target.closest('.set').remove()},'soft'))]:[]),
  ...(privateMode?[]:[setting('Debug log','Keeps load times, video smoothness, memory use, errors and the names of the sites you open in a file on this PC, to find what needs fixing. Nothing is sent anywhere. Private windows are never recorded, and clearing your history deletes it.',btn('Show file',()=>send('debug-file'),'soft'),choice(onOff,state.debug!==false,prefs('debug')))]),
  setting('Put unused tabs to sleep','Frees memory. Sleeping tabs reload when opened. Tabs holding text you typed stay awake.',pick([[5,'After 5 minutes'],[15,'After 15 minutes'],[30,'After 30 minutes'],[60,'After 1 hour'],[1440,'After 1 day']],state.minutes,v=>state.minutes=+v,'Sleep after')),
@@ -1188,7 +1376,7 @@ function settings(){
  node('h3','Privacy and security'),
  setting('Warn about dangerous sites and downloads','Microsoft SmartScreen checks addresses and files for phishing and malware. It sends some of them to Microsoft.',choice(onOff,state.smartscreen!==false,prefs('smartscreen'))),
  setting('Site permissions','Camera, microphone, location, notifications and sound, per site.',btn('Review',allSites,'soft')),
- ...(state.extension?[]:[setting('Full ad blocking','Uses the same filter lists as uBlock Origin, also inside pages and videos, and refreshes them once a day. Off leaves basic blocking of ads and trackers. Switching reloads your tabs.',choice(onOff,state.full,blockFully))]),
+ ...(state.extension&&state.web!=='servo'?[]:[setting('Full ad blocking','Uses the same filter lists as uBlock Origin, also inside pages and videos, and refreshes them once a day. Off leaves basic blocking of ads and trackers. Switching reloads your tabs.',choice(onOff,state.full,blockFully))]),
  setting('uBlock Origin extension','Blocks with the original extension instead, for its own dashboard and custom rules. Pages load slower. Switching reloads your tabs'+(state.site?'.':' and signs you out of sites.'),choice([[false,'Off'],[true,'On']],!!state.extension,protect)),
  ...(state.extension?[setting('uBlock Origin dashboard','Filter lists, rules and trusted sites.',btn('Open',()=>{if(!active().ubo){toast('Open a page first');return}hide();nav('ubo')},'soft'))]:[]),
  setting('Prefer encrypted connections','Tries the encrypted version of every site first, and asks before it opens a site that has none. Devices on your own network are left alone.',choice(onOff,state.encrypt!==false,prefs('encrypt'))),
@@ -1267,15 +1455,39 @@ panel.onkeydown=e=>{
 }
 new ResizeObserver(()=>layout()).observe(panel)
 // Focus also returns while typing, so only an untouched address gets selected.
-address.onfocus=()=>{const url=active()?.url;if(url&&[url,pretty(url)].includes(address.value)){address.value=url;address.select()}}
+address.onfocus=()=>{
+ const url=active()?.url
+ if(!url)prepareBlank(true)
+ else if([url,pretty(url)].includes(address.value)){address.value=url;address.select()}
+}
 address.onblur=()=>toolbar()
 const searchText=new WeakMap()
-let warmId, warming, warmTimer, expireTimer, suggestions=[], selected=-1
+let warmId, warming, warmTimer, engineTimer, expireTimer, suggestions=[], selected=-1
+let warmContainer,lastWarm=-Infinity
+function releasePrepared(){
+ clearTimeout(warmTimer);clearTimeout(expireTimer)
+ if(warmId&&!living.has(warmId))send('discard',{id:warmId})
+ warmId=warming=null
+}
+function expirePrepared(id,delay=8000){
+ clearTimeout(expireTimer)
+ if(state.extension)return // uBO takes seconds to restart, so keep it loaded
+ expireTimer=setTimeout(()=>{if(warmId===id)releasePrepared()},delay)
+}
 function prepareBlank(now=false){
  const t=active()
  if(!t||t.url||(!now&&!address.value.trim()))return
- if(state.web==='servo'&&servoHere){send('warm',{container:t.container});if(!state.extension)return}
- if(warmId===t.id||warming===t.id)return
+ if(state.web==='servo'&&servoHere){
+  // The standby view lives for eight seconds. Don't send an IPC round trip
+  // through both processes for each character of the address.
+  const at=performance.now()
+  if(now||t.container!==warmContainer||at-lastWarm>=3000){
+   send('warm',{container:t.container});lastWarm=at;warmContainer=t.container
+  }
+  if(!state.extension)return
+ }
+ if(warmId===t.id){expirePrepared(t.id);return}
+ if(warming===t.id)return
  warming=t.id
  clearTimeout(warmTimer)
  const id=t.id
@@ -1287,9 +1499,7 @@ function prepareBlank(now=false){
    warmId=id
    send('prepare',{id,container:t.container})
    if(old)send('discard',{id:old})
-   clearTimeout(expireTimer)
-   if(state.extension)return // uBO takes seconds to restart, so keep it loaded
-   expireTimer=setTimeout(()=>{send('discard',{id});warmId=null},30000)
+   expirePrepared(id)
  },now?0:75)
 }
 function matches(q){
@@ -1307,6 +1517,14 @@ function matches(q){
  return results
 }
 const suggesting=()=>!panel.hidden&&panel.dataset.suggest==='yes'
+function suggestionRow([title,url]){
+ const b=btn('',()=>open(url),'suggestion'),label=node('span',title)
+ label.style.cssText='max-width:62%;overflow:hidden;text-overflow:ellipsis'
+ b.append(favicon(url),label,node('span',pretty(url),'url grow'))
+ b.title=url
+ b.iconData=state.icons[host(url)]
+ return b
+}
 address.onkeydown=e=>{
  if(e.isComposing)return
  if(e.key==='ArrowDown'&&!suggesting()&&address.value!==active().url)address.oninput()
@@ -1329,16 +1547,37 @@ address.oninput=()=>{
  selected=-1
  if(!q){if(suggesting()){shut();layout()}return}
  const url=urlFor(q),searching=url===(engines[state.engine]||engines.ddg)[1]+encodeURIComponent(q)
- const go=btn('',()=>open(url),'go primary',searching?'search':'move');go.append(node('span',searching?q:pretty(url),'grow'),node('span',searching?'Search '+(engines[state.engine]||engines.ddg)[0]:'Open','dim'))
- const rows=[go,...suggestions.map(([t,u])=>{const b=btn('',()=>open(u),'suggestion');b.append(favicon(u),node('span',t),node('span',pretty(u),'url grow'));b.firstChild.nextSibling.style.cssText='max-width:62%;overflow:hidden;text-overflow:ellipsis';b.title=u;return b})]
- if(suggesting()){panel.replaceChildren(...rows);layout()}
- else{show('suggest',null,...rows);panel.dataset.suggest='yes'}
+ const visible=suggesting(),go=visible?panel.firstElementChild:btn('',null,'go primary')
+ if(!visible)go.append(node('span','','grow'),node('span','','dim'))
+ go.onclick=()=>open(url)
+ go.classList.add('primary')
+ paint(go,searching?'search':'move')
+ go.children[1].textContent=searching?q:pretty(url)
+ const action=searching?'Search '+(engines[state.engine]||engines.ddg)[0]:'Open'
+ if(go.lastChild.textContent!==action)go.lastChild.textContent=action
+ if(!visible){show('suggest',null,go,...suggestions.map(suggestionRow));panel.dataset.suggest='yes';return}
+ // Single-line rows have fixed geometry. Keep unchanged icons and buttons
+ // in place as the query grows, without restarting their entrance animation.
+ const count=panel.childElementCount-1
+ for(const [i,entry] of suggestions.entries()){
+  const row=panel.children[i+1]
+  if(!row)panel.append(suggestionRow(entry))
+  else if(row.title!==entry[1]||row.children[1].textContent!==entry[0]||row.iconData!==state.icons[host(entry[1])])row.replaceWith(suggestionRow(entry))
+  else row.classList.remove('primary')
+ }
+ while(panel.childElementCount>suggestions.length+1)panel.lastChild.remove()
+ if(count!==suggestions.length)layout()
 }
 onkeydown=e=>{
  // The page answers these itself while it has the focus.
  if(e.ctrlKey&&!e.altKey&&!e.shiftKey&&/^Key[FP]$/.test(e.code)){e.preventDefault();shut();layout();if(e.code==='KeyF')find();else print();return}
  if(e.key==='Escape'){if(!panel.hidden)hide();else if(peek){dismiss();render()}else address.blur()}}
-onresize=()=>{if(active())render()}
+// Resize the native panes immediately. Only crossing a layout breakpoint
+// moves the tab rows between the strip and the sidebar.
+onresize=()=>{
+ if(layoutWidth===innerWidth&&layoutHeight===innerHeight&&layoutScale===devicePixelRatio&&mode()===renderedMode)return
+ if(active())mode()===renderedMode?layout():render()
+}
 function visited(t){
  if(privateMode||!/^https?:/i.test(t.url))return
  state.history=[[t.title||pretty(t.url),t.url,Date.now()],...state.history.filter(b=>b[1]!==t.url)].slice(0,2000)
@@ -1347,13 +1586,18 @@ window.receive=([type,i,value,flag,extra,site,servo])=>{
  if(type==='init'){
  servoHere=servo
  if(i)state={...state,...i,keys:{...defaults,...i.keys}}
+ // Older versions automatically pinned sign-in pages and failed videos to WebView2.
+ if(!state.servoLogin){
+  state.webSites=state.webSites.filter(h=>!/(^accounts\.google\.com|(?:^|\.)youtube\.com)\.?$/i.test(h))
+  state.servoLogin=true
+ }
  // Profiles from before the built-in lists had only the extension.
  const moved=i?.extension&&i.full===undefined&&!flag
  state.extension=flag;state.site=site
- for(const d of state.downloads){d.live=false;if(d.state==='active'||d.state==='paused')d.state='failed'}
+ for(const d of state.downloads){d.live=false;if(unfinished(d))d.state='failed'}
   sendHidden();if(!value)sendAgents();setTimeout(archiveUnused,3000);setInterval(archiveUnused,36e5)
  sendPrefs();sendPaused();send("consent",{enabled:!!state.extension})
- for(const t of state.tabs)t.ubo=false
+ for(const t of state.tabs){t.ubo=false;if(t.pin)delete t.group}
  privateMode=value
  next=Math.max(0,...state.tabs.map(t=>t.id))
  sendKeys();send('profiles')
@@ -1402,7 +1646,7 @@ window.receive=([type,i,value,flag,extra,site,servo])=>{
  if(type==='sites'){sites=i;showSites?.();return}
  if(type==='transfer'){transfer(i);return}
  if(type==='close'){leave(()=>{flush();send('exit')});return}
- const t=peek?.id===i?peek:state.tabs.find(t=>t.id===i)
+ const t=peek?.id===i?peek:tabById(i)
  if(!t)return
  if(type==='page'){
   if('cleared' in value){toast(value.cleared?'Browsing data cleared':'Could not clear cookies and cached files. Try again.');return}
@@ -1414,13 +1658,18 @@ window.receive=([type,i,value,flag,extra,site,servo])=>{
    if(t===peek)$('keep').onclick();else render()
    return
   }
-  if(value.broken||value.switch){
-   const url=value.switch||t.url,name=host(url)
-   const why={'sign-in':'Sign-in pages',video:'Pages with video'}[value.broken]
-   // A slow page may work next time, so only this tab changes.
-   useWeb(t,url,!value.switch&&value.done)
-   t.goOn=value.at>0&&{url,at:value.at}
-   if(value.broken&&(t===active()||t===peek))toast(why?`${why} open in WebView2`:`${name} did not work in Servo, so it opened in WebView2`)
+  if(value.switch){useWeb(t,value.switch,false);return}
+  if(value.broken){
+   // Older helpers report a password field as a failure. Never reload a sign-in.
+   if(value.broken==='sign-in')return
+   const url=t.url
+   if(value.broken==='crash'){drop(t.id);t.crashed=true;t.loading=false;render()}
+   const why={video:'Playback stopped in Servo',blank:'This page looks blank in Servo',crash:'Servo stopped working'}[value.broken]
+   if(t===active()||t===peek)toast(why||'This page may need WebView2','Open in WebView2',()=>{
+    if(t.url!==url||!(t===active()||t===peek))return
+    t.goOn=value.at>0&&{url,at:value.at}
+    useWeb(t,url,false)
+   })
    return
   }
   if(value.file){fresh();const n=active();n.web=true;n.url=value.file;render();return}
@@ -1451,7 +1700,12 @@ window.receive=([type,i,value,flag,extra,site,servo])=>{
   if(value.icon){
    const h=host(t.url);if(!h)return
    delete state.icons[h];state.icons[h]='data:image/png;base64,'+btoa(String.fromCharCode(...value.icon))
-   for(const old of Object.keys(state.icons).slice(0,-300))delete state.icons[old]
+   const evicted=Object.keys(state.icons).slice(0,-300)
+   for(const old of evicted)delete state.icons[old]
+   if(homeSites.some(([site])=>site===h||evicted.includes(site))){
+    lastHome=''
+    if(!active()?.url)home()
+   }
    for(const o of local())if(host(o.url)===h)updateRow(o)
    save();return
   }
@@ -1468,7 +1722,7 @@ window.receive=([type,i,value,flag,extra,site,servo])=>{
   updateRow(t);if(t===active())toolbar()
   return
  }
- if(type==='idle'){if(unused(t)){hibernate(t);render()}return}
+ if(type==='idle'){if(unused(t)){hibernate(t);updateRow(t);save()}return}
  if(type==='popup'){fresh(value,t.container);if(t.group)join(active(),t.group);return}
  if(type==='extension'){
    t.ubo=value
@@ -1499,9 +1753,28 @@ setTimeout(autoCheck,10000);setInterval(autoCheck,864e5)
 setTimeout(refreshLists,15000);setInterval(refreshLists,36e5)
 // The choice happens in Windows Settings, so look again on return.
 onfocus=()=>{if(aboutOpen())send('about')}
-const unused=t=>!shown().includes(t)&&t.id!==recording?.id&&!t.agent&&!t.audio&&living.has(t.id)&&Date.now()-t.used>state.minutes*60000
+const unused=(t,visible=shown(),now=Date.now())=>t!==peek&&!visible.includes(t)&&t.id!==recording?.id&&!t.agent&&!t.audio&&living.get(t.id)===t&&now-t.used>state.minutes*60000
+let sleepTimer,sleepAt=Infinity
+function scheduleSleepCheck(ms=30000){
+ if(!living.size||Date.now()+ms>=sleepAt)return
+ clearTimeout(sleepTimer)
+ sleepAt=Date.now()+ms
+ sleepTimer=setTimeout(sleepUnused,ms)
+}
 // The page answers with 'idle' unless it holds typed text.
-const sleepUnused=()=>state.tabs.filter(unused).forEach(t=>send('sleep',{id:t.id}))
-setInterval(sleepUnused,30000)
+function sleepUnused(){
+ clearTimeout(sleepTimer);sleepAt=Infinity
+ if(!living.size)return
+ const visible=shown(),now=Date.now()
+ let nextCheck=Infinity
+ for(const t of living.values()){
+  if(t===peek||visible.includes(t)||t.agent)continue
+  const left=t.used+state.minutes*60000-now
+  if(unused(t,visible,now))send('sleep',{id:t.id})
+  // Retry protected pages at the old interval. Leave future deadlines alone.
+  nextCheck=Math.min(nextCheck,left>0?left+1:30000)
+ }
+ if(Number.isFinite(nextCheck))scheduleSleepCheck(nextCheck)
+}
 send('ready')
 </script>

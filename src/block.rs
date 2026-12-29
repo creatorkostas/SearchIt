@@ -17,22 +17,8 @@ use windows::Win32::{
 use windows_core::{BSTR, GUID, HSTRING, Interface, PCWSTR, PWSTR};
 use wry::{WebView, WebViewExtWindows};
 
-const HOSTS: &str = include_str!("hosts.txt");
-
-fn blocked_host(host: &str) -> bool {
-    static RULES: std::sync::LazyLock<HashSet<&str>> =
-        std::sync::LazyLock::new(|| HOSTS.split_whitespace().collect());
-    let mut suffix = host.trim_end_matches('.');
-    loop {
-        if RULES.contains(suffix) {
-            return true;
-        }
-        let Some((_, rest)) = suffix.split_once('.') else {
-            return false;
-        };
-        suffix = rest;
-    }
-}
+pub use crate::lists::decode;
+use crate::lists::{HOSTS, blocked_host};
 pub fn blocked_url(s: &str) -> bool {
     url::Url::parse(s).is_ok_and(|u| blocked_host(u.host_str().unwrap_or("")))
 }
@@ -105,26 +91,6 @@ fn text(read: impl FnOnce(*mut PWSTR) -> windows_core::Result<()>) -> windows_co
     let mut raw = PWSTR::null();
     read(&mut raw)?;
     Ok(take_pwstr(raw))
-}
-pub fn decode(base64: &str) -> Vec<u8> {
-    let (mut out, mut bits, mut held) = (vec![], 0u32, 0);
-    for b in base64.bytes() {
-        let v = match b {
-            b'A'..=b'Z' => b - b'A',
-            b'a'..=b'z' => b - b'a' + 26,
-            b'0'..=b'9' => b - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => break,
-        };
-        bits = bits << 6 | u32::from(v);
-        held += 6;
-        if held >= 8 {
-            held -= 8;
-            out.push((bits >> held) as u8);
-        }
-    }
-    out
 }
 const BLOCKED_PAGE: &str = "<!doctype html><meta charset=utf-8><title>Blocked</title><style>:root{color-scheme:light dark}body{font:16px system-ui;max-width:32em;margin:15vh auto;padding:0 1em}</style><h1>SearchIt blocked this page</h1><p>A filter list names it as dangerous or as an advertising address.<p>To open it anyway, choose the site name in the address bar, switch <b>Ad blocking</b> off for this site and reload.";
 fn respond(
@@ -345,47 +311,7 @@ impl Rules {
         if !crate::web_url(url) || paused(&top) {
             return None;
         }
-        let engine = &engines()?;
-        let found = engine.main.url_cosmetic_resources(url);
-        if id == HIDE {
-            let seen: Value = serde_json::from_str(seen).ok()?;
-            let names = |i: usize| {
-                seen[i]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-            };
-            return Some(json!(engine.main.hidden_class_id_selectors(
-                names(0),
-                names(1),
-                &found.exceptions
-            )));
-        }
-        let css = found
-            .hide_selectors
-            .iter()
-            .filter(|s| !s.contains(['{', '}']))
-            .map(|s| format!("{s}{{display:none!important}}"))
-            .collect::<String>();
-        let rules = found
-            .procedural_actions
-            .iter()
-            .filter_map(|s| serde_json::from_str(s).ok())
-            .collect::<Vec<Value>>();
-        // The library writes one call per scriptlet, and the page has the functions.
-        let calls = found
-            .injected_script
-            .split("try {\n")
-            .skip(1)
-            .filter_map(|s| {
-                let (name, rest) = s.split_once("\n} catch")?.0.split_once('(')?;
-                let args: Value =
-                    serde_json::from_str(&format!("[{}]", rest.strip_suffix(')')?)).ok()?;
-                Some(json!([name, args]))
-            })
-            .collect::<Vec<_>>();
-        Some(json!({"css":css,"rules":rules,"calls":calls,"generic":!found.generichide}))
+        engines()?.cosmetics(url, (id == HIDE).then_some(seen))
     }
 }
 const RULES: i32 = 1;

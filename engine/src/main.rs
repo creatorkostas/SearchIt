@@ -1,6 +1,8 @@
 //! Shows web pages with Servo inside a SearchIt window. SearchIt starts one per container, sends
 //! one JSON command per line and reads one JSON event per line. It ends with SearchIt's pipe.
 #![windows_subsystem = "windows"]
+#[path = "../../src/app_id.rs"]
+mod app_id;
 mod cores;
 mod dialogs;
 #[path = "../../servo/ports/servoshell/desktop/keyutils.rs"]
@@ -34,14 +36,15 @@ use windows::{Win32::UI::WindowsAndMessaging::*, core::BOOL};
 use winit::{
     application::ApplicationHandler,
     event::{ElementState, Ime, MouseButton as Button, MouseScrollDelta, WindowEvent},
-    event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
     keyboard::{KeyCode, ModifiersState, PhysicalKey},
     raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawWindowHandle, Win32WindowHandle},
     window::{CursorIcon, Window, WindowId},
 };
 
 /// Web features Servo has but leaves off. Many sites fail without them.
-const FEATURES: [&str; 19] = [
+const FEATURES: [&str; 20] = [
+    "dom_adoptedstylesheet_enabled",
     "dom_async_clipboard_enabled",
     "dom_entries_api_enabled",
     "dom_exec_command_enabled",
@@ -68,19 +71,19 @@ const FILES: [&str; 22] = [
     "rpm", "mp3", "mp4", "webm", "docx", "xlsx", "pptx", "epub",
 ];
 
-const WARM: &str = "data:text/html,<body>Text <b>bold</b> <a href=x>link</a> <button>button</button>";
+const WARM: &str =
+    "data:text/html,<body>Text <b>bold</b> <a href=x>link</a> <button>button</button>";
 
 enum Event {
     Wake,
     /// The screen shows a new frame, so the next one may be painted.
     Frame,
     Command(Value),
-    /// Look whether page `0` works, unless it moved on since load `1`.
-    Check(u64, u32),
-    /// Measure for the debug log.
-    Measure,
     Quit,
 }
+// A spin drains all queued messages. One pending wake per engine is enough.
+use std::sync::atomic::{AtomicBool, Ordering};
+static WAKE_PENDING: AtomicBool = AtomicBool::new(false);
 #[derive(Clone)]
 struct Waker(EventLoopProxy<Event>);
 impl EventLoopWaker for Waker {
@@ -88,19 +91,15 @@ impl EventLoopWaker for Waker {
         Box::new(self.clone())
     }
     fn wake(&self) {
-        let _ = self.0.send_event(Event::Wake);
+        if !WAKE_PENDING.swap(true, Ordering::AcqRel) {
+            let _ = self.0.send_event(Event::Wake);
+        }
     }
 }
 fn emit(id: u64, mut event: Value) {
     use std::io::Write;
     event["id"] = id.into();
     let _ = writeln!(std::io::stdout(), "{event}");
-}
-fn host(url: &str) -> String {
-    let host = Url::parse(url)
-        .ok()
-        .and_then(|u| u.host_str().map(String::from));
-    host.unwrap_or_default()
 }
 /// Why WebView2 has to open this address, if it has to.
 fn elsewhere(url: &Url) -> Option<&'static str> {
@@ -123,9 +122,15 @@ struct App {
     /// Waits for the thread that loads them.
     lists: LazyCell<Option<lists::Engines>, Box<dyn FnOnce() -> Option<lists::Engines>>>,
     canvas: RefCell<Option<Rc<Canvas>>>,
-    /// Whether SearchIt keeps a debug log, and whether the clock for it runs. It ticks every five seconds.
+    /// Keep a short head start for a new tab without pinning a GPU context
+    /// and a complete WebRender instance in every empty container.
+    retire_canvas: Cell<Option<Instant>>,
+    minimized: Cell<bool>,
+    /// Next page checks, earliest deadline last. The event loop sleeps until
+    /// then, without holding a thread or a WebView alive per navigation.
+    checks: RefCell<Vec<(Instant, u64, u32, bool)>>,
     debug: Cell<bool>,
-    measuring: Cell<bool>,
+    next_measure: Cell<Option<Instant>>,
     ticks: Cell<u32>,
     pages: RefCell<HashMap<u64, Rc<Page>>>,
     /// New windows a page asked for, until their address is known. SearchIt opens them as tabs.
@@ -153,8 +158,8 @@ struct Canvas {
     pressed: Cell<u32>,
     held: Cell<ModifiersState>,
     ime: RefCell<Option<(u64, EmbedderControlId)>>,
-    /// Servo ends its renderer with the last view, so this hidden one keeps it ready.
-    warm: OnceCell<WebView>,
+    /// Keep the standby view through the first real page's startup.
+    warm: RefCell<Option<WebView>>,
     speed: RefCell<Speed>,
 }
 /// How painting went since the last entry in the debug log.
@@ -174,6 +179,8 @@ struct Page {
     /// Taken when the page closes. The view holds this page too, so neither would ever be freed.
     view: RefCell<Option<WebView>>,
     load: Cell<u32>,
+    // The same exceptions apply to every batch of new elements at this URL.
+    exceptions: RefCell<Option<(Url, HashSet<String>)>>,
     /// Whether this page already asked for WebView2 because of its media.
     gave_up: Cell<bool>,
     /// Whether this load looked blank before. Some pages only start their work once they have loaded.
@@ -182,10 +189,16 @@ struct Page {
     said: Cell<u32>,
 }
 impl App {
+    fn paused(&self, url: &Url) -> bool {
+        let host = url.host_str().unwrap_or_default();
+        self.paused
+            .borrow()
+            .contains(host.strip_prefix("www.").unwrap_or(host))
+    }
     /// Lets a request through, or stops it and says so.
-    fn filter(&self, page: &str, load: WebResourceLoad) {
+    fn filter(&self, page: Option<Url>, load: WebResourceLoad) {
         let asked = &load.request;
-        let url = asked.url.as_str().to_owned();
+        let url = asked.url.as_str();
         let kind = match asked.destination.as_str() {
             "" => "xmlhttprequest",
             "style" => "stylesheet",
@@ -194,23 +207,61 @@ impl App {
             kind @ ("image" | "font" | "script" | "object") => kind,
             _ => "other",
         };
-        let from = asked.referrer_url.as_ref().map_or(page, |u| u.as_str());
-        let blocked = !asked.is_for_main_frame
-            && !self.paused.borrow().contains(&host(page))
-            && (*self.lists).as_ref().is_some_and(|l| {
-                adblock::request::Request::new(&url, from, kind, asked.method.as_str())
-                    .is_ok_and(|r| l.main.check_network_request(&r).should_block())
-            });
-        if blocked {
+        if page.as_ref().is_some_and(|u| self.paused(u)) {
+            return;
+        }
+        let from = asked
+            .referrer_url
+            .as_ref()
+            .map_or_else(|| page.as_ref().map_or("", Url::as_str), |u| u.as_str());
+        let Some(lists) = (*self.lists).as_ref() else {
+            if lists::blocked_host(asked.url.as_url().host_str().unwrap_or_default()) {
+                cancel(load);
+            }
+            return;
+        };
+        let Ok(request) = adblock::request::Request::new(url, from, kind, asked.method.as_str())
+        else {
+            return;
+        };
+        let found = lists.main.check_network_request(&request);
+        if !found.should_block() {
+            return;
+        }
+        // A blocked dependency may still need a successful load event.
+        if let Some((mime, data)) = found
+            .redirect
+            .as_deref()
+            .and_then(|r| r.strip_prefix("data:")?.split_once(";base64,"))
+            && let Ok(content_type) = mime.parse()
+        {
+            let mut answer = WebResourceResponse::new(asked.url.clone().into_url());
+            answer.headers.insert("content-type", content_type);
+            let mut response = load.intercept(answer);
+            response.send_body_data(lists::decode(data));
+            response.finish();
+        } else {
             cancel(load);
         }
     }
     fn after(&self, page: &Page, wait: Duration) {
-        let (id, load, proxy) = (page.id, page.load.get(), self.proxy.clone());
-        std::thread::spawn(move || {
-            std::thread::sleep(wait);
-            let _ = proxy.send_event(Event::Check(id, load));
+        self.schedule_check(page, wait, false);
+    }
+    fn schedule_check(&self, page: &Page, wait: Duration, watchdog: bool) {
+        let at = Instant::now() + wait;
+        let mut checks = self.checks.borrow_mut();
+        // Coalesce bursts of URL changes without delaying the first check.
+        // Keep the separate watchdog for slow pages and late media errors.
+        if checks.iter().any(|&(due, id, load, late)| {
+            id == page.id && load == page.load.get() && late == watchdog && due <= at
+        }) {
+            return;
+        }
+        checks.retain(|&(_, id, load, late)| {
+            id != page.id || (load == page.load.get() && late != watchdog)
         });
+        let index = checks.partition_point(|check| check.0 > at);
+        checks.insert(index, (at, page.id, page.load.get(), watchdog));
     }
     /// Asks the visible page for a sign of life, and reports every half minute.
     fn measure(&self) {
@@ -232,7 +283,10 @@ impl App {
         self.ticks.set(self.ticks.get() + 1);
         if self.ticks.get() % 6 == 0 {
             let last = canvas.speed.borrow().last;
-            let speed = canvas.speed.replace(Speed { last, ..Speed::default() });
+            let speed = canvas.speed.replace(Speed {
+                last,
+                ..Speed::default()
+            });
             let entry = json!({
                 "paints_within_20_40_100_250ms":speed.gaps,
                 "slowest_paint_ms":speed.slowest_paint.as_millis() as u64,
@@ -250,16 +304,40 @@ impl App {
         };
         match a["op"].as_str().unwrap_or("") {
             "layout" => return self.layout(events, a),
+            "minimized" => {
+                // Windows keeps the child HWND visible when its parent is
+                // minimized. Keep the split and focus, but stop animation ticks.
+                let hidden = a["on"] == true;
+                self.minimized.set(hidden);
+                if let Some(canvas) = self.canvas.borrow().as_ref() {
+                    for (page, _) in canvas.shown.borrow().iter() {
+                        if hidden {
+                            page.view().hide();
+                        } else {
+                            page.view().show();
+                        }
+                    }
+                    if !hidden {
+                        canvas.window.request_redraw();
+                    }
+                }
+            }
             // A page is likely soon.
             "warm" => {
                 let canvas = self.canvas(events, a, PhysicalSize::new(800, 600))?;
                 return self.warm(&canvas);
             }
             "drop" => {
+                self.checks.borrow_mut().retain(|check| check.1 != id);
                 let page = self.pages.borrow_mut().remove(&id);
                 self.popups.borrow_mut().retain(|p| p.0 != id);
                 if let Some(canvas) = &*self.canvas.borrow() {
                     canvas.shown.borrow_mut().retain(|(p, _)| p.id != id);
+                    // Servo tears down the renderer when its last view dies.
+                    // Create the replacement before releasing that last tab.
+                    if page.is_some() && self.pages.borrow().is_empty() {
+                        self.warm(canvas)?;
+                    }
                 }
                 drop(page.and_then(|p| p.view.take()));
             }
@@ -267,15 +345,9 @@ impl App {
             "pause" => *self.paused.borrow_mut() = names("sites"),
             "debug" => {
                 let on = a["on"] == true;
-                if on && !self.debug.replace(on) && !self.measuring.replace(true) {
-                    let proxy = self.proxy.clone();
-                    std::thread::spawn(move || {
-                        while proxy.send_event(Event::Measure).is_ok() {
-                            std::thread::sleep(Duration::from_secs(5));
-                        }
-                    });
+                if self.debug.replace(on) != on {
+                    self.next_measure.set(on.then(Instant::now));
                 }
-                self.debug.set(on);
             }
             "dark" => {
                 self.dark.set(a["dark"] == true);
@@ -352,7 +424,7 @@ impl App {
         let Some(all) = all else {
             if let Some(canvas) = &*self.canvas.borrow() {
                 canvas.window.set_visible(false);
-                canvas.show(vec![]);
+                canvas.show(vec![], self.minimized.get());
                 return self.warm(canvas);
             }
             return Ok(());
@@ -374,7 +446,7 @@ impl App {
             shown.push((page, inside.to_f32()));
         }
         let places = shown.iter().map(|(_, r)| r.to_i32()).collect::<Vec<_>>();
-        canvas.show(shown);
+        canvas.show(shown, self.minimized.get());
         dialogs::place(&canvas.window, a["above"].as_i64(), all, &places);
         Ok(())
     }
@@ -393,7 +465,12 @@ impl App {
     }
     /// Shows a little text nobody sees, which loads the renderer, the fonts and the style sheets.
     fn warm(&self, canvas: &Rc<Canvas>) -> Result<(), String> {
-        if canvas.warm.get().is_some() || !canvas.shown.borrow().is_empty() {
+        if !self.pages.borrow().is_empty() {
+            return Ok(());
+        }
+        self.retire_canvas
+            .set(Some(Instant::now() + Duration::from_secs(8)));
+        if canvas.warm.borrow().is_some() {
             return Ok(());
         }
         let servo = self.servo.get().ok_or("Servo is not ready")?;
@@ -403,10 +480,15 @@ impl App {
             .delegate(Rc::new(Warm(Rc::downgrade(canvas))))
             .build();
         view.show();
-        let _ = canvas.warm.set(view);
+        *canvas.warm.borrow_mut() = Some(view);
         Ok(())
     }
-    fn create(self: &Rc<Self>, canvas: &Rc<Canvas>, id: u64, url: &str) -> Result<Rc<Page>, String> {
+    fn create(
+        self: &Rc<Self>,
+        canvas: &Rc<Canvas>,
+        id: u64,
+        url: &str,
+    ) -> Result<Rc<Page>, String> {
         let url = Url::parse(url).map_err(|e| e.to_string())?;
         let servo = self.servo.get().ok_or("Servo is not ready")?;
         let page = Rc::new(Page {
@@ -415,6 +497,7 @@ impl App {
             canvas: canvas.clone(),
             view: RefCell::default(),
             load: Cell::new(0),
+            exceptions: RefCell::default(),
             gave_up: Cell::new(false),
             seen_blank: Cell::new(false),
             said: Cell::new(0),
@@ -424,7 +507,10 @@ impl App {
             scripts.add_script(Rc::new(UserScript::new(script.to_owned(), None)));
         }
         if self.debug.get() {
-            let script = include_str!("debug.js").to_owned();
+            let script = include_str!("debug.js").replace(
+                "/*VIDEO_SAMPLE_MS*/30000",
+                if std::env::var_os("SEARCHIT_VIDEO_BENCH").is_some() { "2000" } else { "30000" },
+            );
             scripts.add_script(Rc::new(UserScript::new(script, None)));
         }
         let view = WebViewBuilder::new(servo, canvas.context.clone())
@@ -435,8 +521,9 @@ impl App {
             .build();
         view.notify_theme_change(self.theme());
         *page.view.borrow_mut() = Some(view);
-        self.after(&page, Duration::from_secs(12));
+        self.schedule_check(&page, Duration::from_secs(12), true);
         self.pages.borrow_mut().insert(id, page.clone());
+        self.retire_canvas.set(None);
         Ok(page)
     }
 }
@@ -458,13 +545,9 @@ impl Canvas {
         let display = events.display_handle().map_err(|e| e.to_string())?;
         let handle = window.window_handle().map_err(|e| e.to_string())?;
         let vsync = Rc::new(vsync::Vsync::new());
-        let context = WindowRenderingContext::new_with_refresh_driver(
-            display,
-            handle,
-            size,
-            vsync.clone(),
-        )
-        .map_err(|e| format!("{e:?}"))?;
+        let context =
+            WindowRenderingContext::new_with_refresh_driver(display, handle, size, vsync.clone())
+                .map_err(|e| format!("{e:?}"))?;
         let _ = context.make_current();
         Ok(Canvas {
             context: Rc::new(context),
@@ -478,7 +561,7 @@ impl Canvas {
             pressed: Cell::default(),
             held: Cell::default(),
             ime: RefCell::default(),
-            warm: OnceCell::new(),
+            warm: RefCell::default(),
             speed: RefCell::default(),
             window,
         })
@@ -489,13 +572,13 @@ impl Canvas {
         }
         // Any view will do, they share the context.
         let page = self.shown.borrow().first().map(|(p, _)| p.view());
-        match page.or_else(|| self.warm.get().cloned()) {
+        match page.or_else(|| self.warm.borrow().clone()) {
             Some(view) => view.resize(size),
             None => self.context.resize(size),
         }
     }
-    fn show(&self, pages: Vec<(Rc<Page>, DeviceRect)>) {
-        if let Some(warm) = self.warm.get() {
+    fn show(&self, pages: Vec<(Rc<Page>, DeviceRect)>, minimized: bool) {
+        if !pages.is_empty() && let Some(warm) = self.warm.borrow().as_ref() {
             warm.hide();
         }
         let old = self.shown.replace(pages.clone());
@@ -506,7 +589,11 @@ impl Canvas {
         }
         for (page, rect) in &pages {
             page.view().set_rect(*rect);
-            page.view().show();
+            if minimized {
+                page.view().hide();
+            } else {
+                page.view().show();
+            }
         }
         if !pages.iter().any(|(p, _)| p.id == self.active.get())
             && let Some((page, _)) = pages.first()
@@ -544,6 +631,83 @@ fn cancel(load: WebResourceLoad) {
     load.intercept(answer).cancel();
 }
 impl Page {
+    fn cosmetics(&self, view: &WebView, seen: Option<&str>) {
+        let (Some(app), Some(url)) = (self.app.upgrade(), view.url()) else {
+            return;
+        };
+        if !matches!(url.scheme(), "http" | "https") || app.paused(&url) {
+            return;
+        }
+        let Some(lists) = (*app.lists).as_ref() else {
+            return;
+        };
+        let rules = if let Some(names) = seen {
+            let mut cached = self.exceptions.borrow_mut();
+            if cached.as_ref().is_none_or(|(last, _)| last != &url) {
+                let exceptions = lists.main.url_cosmetic_resources(url.as_str()).exceptions;
+                *cached = Some((url.clone(), exceptions));
+            }
+            cached.as_ref().and_then(|(_, exceptions)| lists.selectors(names, exceptions))
+        } else {
+            let (rules, exceptions) = lists.page_rules(url.as_str());
+            *self.exceptions.borrow_mut() = Some((url.clone(), exceptions));
+            Some(rules)
+        };
+        let Some(rules) = rules else {
+            return;
+        };
+        let address = json!(url.as_str());
+        let script = if seen.is_some() {
+            if rules.as_array().is_none_or(Vec::is_empty) {
+                return;
+            }
+            format!("if(location.href==={address})window.__searchitFilters?.({rules})")
+        } else {
+            let apply = include_str!("../../src/cosmetic.js")
+                .replace("/*HOST*/", "host,host.onSelectors,rules");
+            let scriptlets = if rules["calls"].as_array().is_some_and(|c| !c.is_empty()) {
+                static CODE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+                CODE.get_or_init(|| {
+                    lists::beside_exe()
+                        .and_then(|dir| std::fs::read_to_string(dir.join("ubo-scriptlets.js")).ok())
+                        .unwrap_or_default()
+                })
+                .as_str()
+            } else {
+                ""
+            };
+            // Insert untrusted URL data last, so it cannot change the template.
+            include_str!("cosmetic.js")
+                .replace("/*APPLY*/", &apply.replace("/*SCRIPTLETS*/", scriptlets))
+                .replacen("PAGE_RULES", &rules.to_string(), 1)
+                .replacen("PAGE_URL", &address.to_string(), 1)
+        };
+        view.evaluate_javascript(&script, |_| {});
+    }
+
+    /// The head callback normally installs the rules. Check the document before
+    /// assembling and compiling the fallback. A same-URL reload can replace the
+    /// document without notifying us of another LoadStatus::Started.
+    fn ensure_cosmetics(&self, view: &WebView) {
+        let Some(url) = view.url() else { return };
+        if !matches!(url.scheme(), "http" | "https") {
+            return;
+        }
+        let app = self.app.clone();
+        let id = self.id;
+        view.evaluate_javascript("typeof window.__searchitFilters === 'function'", move |result| {
+            if matches!(result, Ok(JSValue::Boolean(true))) {
+                return;
+            }
+            if let Some(app) = app.upgrade()
+                && let Some(page) = app.pages.borrow().get(&id).cloned()
+                && let Some(current) = page.view.borrow().clone()
+                && current.url().as_ref() == Some(&url)
+            {
+                page.cosmetics(&current, None);
+            }
+        });
+    }
     fn view(&self) -> WebView {
         let view = self.view.borrow();
         view.clone().expect("Only an open page is used")
@@ -584,6 +748,9 @@ impl Canvas {
         let id = self.active.get();
         match event {
             WindowEvent::RedrawRequested => {
+                if app.minimized.get() {
+                    return;
+                }
                 if self.painted.get() {
                     self.waiting.set(true);
                     return;
@@ -591,7 +758,7 @@ impl Canvas {
                 // This paints every page on screen.
                 if let Some((page, _)) = self.shown.borrow().first() {
                     let start = Instant::now();
-                    let _ = self.context.make_current();
+                    // Servo's Painter::render binds this context before drawing.
                     page.view().paint();
                     self.context.present();
                     self.speed.borrow_mut().painted(start);
@@ -766,21 +933,30 @@ impl Page {
         place.map_or(Default::default(), |(_, r)| r.min.to_i32().to_vector())
     }
     /// Reports a page that Servo cannot show properly, so SearchIt opens it in WebView2.
-    fn check(&self) {
+    fn check(self: &Rc<Self>) {
         let id = self.id;
+        let current = Rc::downgrade(self);
+        let load = self.load.get();
         let done = self.view().load_status() == LoadStatus::Complete;
+        // Removing the standby pipeline while building the first display list
+        // can stall input. Release it here, after the visible page has loaded.
+        if done && self.canvas.page(id).is_some() {
+            self.canvas.warm.take();
+        }
         let app = self.app.clone();
         self.view()
             .evaluate_javascript(include_str!("check.js"), move |r| {
                 if let Ok(JSValue::String(why)) = r
                     && !why.is_empty()
                 {
-                    let app = app.upgrade();
-                    let page = app.as_ref().and_then(|a| a.pages.borrow().get(&id).cloned());
-                    if let (Some(app), Some(page)) = (app, page)
-                        && why == "blank"
-                        && !page.seen_blank.replace(true)
-                    {
+                    // A slow script can answer after this tab has navigated or changed engines.
+                    let (Some(app), Some(page)) = (app.upgrade(), current.upgrade()) else {
+                        return;
+                    };
+                    if page.load.get() != load || page.view.borrow().is_none() {
+                        return;
+                    }
+                    if why == "blank" && !page.seen_blank.replace(true) {
                         app.after(&page, Duration::from_secs(4));
                         return;
                     }
@@ -791,7 +967,13 @@ impl Page {
 }
 impl WebViewDelegate for Page {
     fn notify_new_frame_ready(&self, _: WebView) {
-        self.canvas.window.request_redraw();
+        // All split panes share one swap chain. While a frame is in flight,
+        // remember the next one without sending redundant redraws to Windows.
+        if self.canvas.painted.get() {
+            self.canvas.waiting.set(true);
+        } else {
+            self.canvas.window.request_redraw();
+        }
     }
     fn notify_url_changed(&self, _: WebView, url: Url) {
         emit(self.id, json!({"url":url.as_str()}));
@@ -813,12 +995,14 @@ impl WebViewDelegate for Page {
             LoadStatus::Started => {
                 self.load.set(self.load.get() + 1);
                 self.said.set(0);
+                self.gave_up.set(false);
                 self.seen_blank.set(false);
                 emit(self.id, json!({"loading":true}));
-                app.after(self, Duration::from_secs(12));
+                app.schedule_check(self, Duration::from_secs(12), true);
             }
-            LoadStatus::HeadParsed => {}
+            LoadStatus::HeadParsed => self.cosmetics(&view, None),
             LoadStatus::Complete | LoadStatus::Stopped => {
+                self.ensure_cosmetics(&view);
                 let url = view.url().map(String::from).unwrap_or_default();
                 emit(self.id, json!({"loaded":url}));
                 app.after(self, Duration::from_millis(800));
@@ -855,7 +1039,13 @@ impl WebViewDelegate for Page {
     fn notify_fullscreen_state_changed(&self, _: WebView, full: bool) {
         emit(self.id, json!({"full":full}));
     }
-    fn show_console_message(&self, _: WebView, _: ConsoleLogLevel, text: String) {
+    fn show_console_message(&self, view: WebView, _: ConsoleLogLevel, text: String) {
+        if let Some(names) = text.strip_prefix("searchit:hide ") {
+            if names.len() <= 128 * 1024 {
+                self.cosmetics(&view, Some(names));
+            }
+            return;
+        }
         // From debug.js.
         if let Some(entry) = text.strip_prefix("searchit:log ") {
             self.said.set(self.said.get() + 1);
@@ -873,7 +1063,10 @@ impl WebViewDelegate for Page {
             && let Ok(at) = at.parse::<f64>()
             && !self.gave_up.replace(true)
         {
-            emit(self.id, json!({"broken":"video","done":lasting == "true","at":at}));
+            emit(
+                self.id,
+                json!({"broken":"video","done":lasting == "true","at":at}),
+            );
         }
     }
     fn notify_crashed(&self, _: WebView, why: String, _: Option<String>) {
@@ -884,7 +1077,11 @@ impl WebViewDelegate for Page {
         let Some(app) = self.app.upgrade() else {
             return;
         };
-        let context = Rc::new(self.canvas.context.offscreen_context(PhysicalSize::new(1, 1)));
+        let context = Rc::new(
+            self.canvas
+                .context
+                .offscreen_context(PhysicalSize::new(1, 1)),
+        );
         let popup = Rc::new(Popup(self.id, self.app.clone()));
         let view = request.builder(context).delegate(popup).build();
         app.popups.borrow_mut().push((self.id, view));
@@ -915,7 +1112,9 @@ impl WebViewDelegate for Page {
         };
         if load.request.is_for_main_frame {
             let url = load.request.url.as_url().clone();
-            let danger = (*app.lists).as_ref().is_some_and(|l| l.threat(url.as_str()));
+            let danger = (*app.lists)
+                .as_ref()
+                .is_some_and(|l| l.threat(url.as_str()));
             // WebView2 shows the warning page.
             if let Some(why) = elsewhere(&url).or(danger.then_some("switch")) {
                 cancel(load);
@@ -925,8 +1124,7 @@ impl WebViewDelegate for Page {
             }
             return;
         }
-        let page = view.url().map(String::from).unwrap_or_default();
-        app.filter(&page, load);
+        app.filter(view.url(), load);
     }
 }
 /// The hidden view that gets things ready. Windows sends no paint requests for a hidden window.
@@ -936,7 +1134,6 @@ impl WebViewDelegate for Warm {
         if let Some(canvas) = self.0.upgrade()
             && canvas.shown.borrow().is_empty()
         {
-            let _ = canvas.context.make_current();
             view.paint();
         }
     }
@@ -946,7 +1143,14 @@ struct Popup(u64, Weak<App>);
 impl WebViewDelegate for Popup {
     fn load_web_resource(&self, _: WebView, load: WebResourceLoad) {
         if load.request.is_for_main_frame && matches!(load.request.url.scheme(), "http" | "https") {
-            emit(self.0, json!({"popup":load.request.url.as_str()}));
+            let opener = self
+                .1
+                .upgrade()
+                .and_then(|app| app.pages.borrow().get(&self.0)?.view().url());
+            emit(
+                self.0,
+                json!({"popup":load.request.url.as_str(),"opener":opener.as_ref().map(Url::as_str)}),
+            );
             cancel(load);
             if let Some(app) = self.1.upgrade() {
                 let done = json!({"op":"popped","id":self.0});
@@ -975,6 +1179,8 @@ impl ApplicationHandler<Event> for Shell {
     fn user_event(&mut self, events: &ActiveEventLoop, event: Event) {
         match event {
             Event::Wake => {
+                // Messages arriving during the spin must schedule another pass.
+                WAKE_PENDING.swap(false, Ordering::AcqRel);
                 if let Some(servo) = self.app.servo.get() {
                     servo.spin_event_loop();
                 }
@@ -982,7 +1188,8 @@ impl ApplicationHandler<Event> for Shell {
                 for (id, control) in controls {
                     let page = self.app.pages.borrow().get(&id).cloned();
                     if let Some(page) = page
-                        && let Some(what) = dialogs::show(&page.canvas.window, page.corner(), control)
+                        && let Some(what) =
+                            dialogs::show(&page.canvas.window, page.corner(), control)
                     {
                         emit(id, json!({"needs":what}));
                     }
@@ -1009,19 +1216,45 @@ impl ApplicationHandler<Event> for Shell {
                     emit(id, json!({"broken":"crash","done":true}));
                 }
             }
-            Event::Check(id, load) => {
-                let page = self.app.pages.borrow().get(&id).cloned();
-                if let Some(page) = page.filter(|p| p.load.get() == load) {
-                    page.check();
-                }
-            }
-            Event::Measure => self.app.measure(),
             Event::Quit => events.exit(),
         }
     }
-    fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+    fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        let app = &self.app;
+        let now = Instant::now();
+        loop {
+            let due = app.checks.borrow_mut().pop_if(|check| check.0 <= now);
+            let Some((_, id, load, _)) = due else { break };
+            let page = app.pages.borrow().get(&id).cloned();
+            if let Some(page) = page.filter(|p| p.load.get() == load) {
+                page.check();
+            }
+        }
+        if app.next_measure.get().is_some_and(|at| at <= now) {
+            app.next_measure.set(Some(now + Duration::from_secs(5)));
+            app.measure();
+        }
+        if app.retire_canvas.get().is_some_and(|at| at <= now) {
+            app.retire_canvas.set(None);
+            if app.pages.borrow().is_empty() && app.popups.borrow().is_empty() {
+                // Drop the last view before its native window. Servo itself
+                // stays alive, including the container's cookies and storage.
+                if let Some(canvas) = app.canvas.take() {
+                    canvas.warm.take();
+                }
+            }
+        }
+        let check = app.checks.borrow().last().map(|check| check.0);
+        let next = check
+            .into_iter()
+            .chain(app.next_measure.get())
+            .chain(app.retire_canvas.get())
+            .min();
+        events.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
+    }
+    fn window_event(&mut self, _: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         let canvas = self.app.canvas.borrow().clone();
-        if let Some(canvas) = canvas {
+        if let Some(canvas) = canvas.filter(|canvas| canvas.window.id() == id) {
             canvas.event(&self.app, event);
         }
     }
@@ -1039,6 +1272,7 @@ impl log::Log for Errors {
 }
 /// `searchit-servo <folder> [--private] [--basic]`
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    app_id::set();
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let folder = args.first().ok_or("SearchIt starts this program")?;
     let flag = |k: &str| args.iter().any(|a| a == k);
@@ -1066,7 +1300,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     prefs.gfx_smooth_wheel_scrolling_enabled = animations.as_bool();
     prefs.layout_threads = cores::layout_threads();
     // Going back this far is instant. Older pages load again: each kept page takes about 70 MB.
-    prefs.session_history_max_length = 5;
+    prefs.session_history_max_length = 2;
+    prefs.network_http_cache_size = 192;
+    // Keep room for small scripts to start quickly. Taper growth between
+    // 32 and 80 MiB so video pages collect transient objects sooner.
+    prefs.js_mem_gc_high_frequency_heap_growth_max = 175;
+    prefs.js_mem_gc_high_frequency_low_limit_mb = 32;
+    prefs.js_mem_gc_high_frequency_high_limit_mb = 80;
+    prefs.js_mem_gc_high_frequency_heap_growth_min = 125;
+    prefs.js_mem_gc_low_frequency_heap_growth = 125;
+    prefs.js_mem_gc_malloc_threshold_base_mb = 24;
+    // Let idle runtimes return their last completely empty GC chunk.
+    prefs.js_mem_gc_empty_chunk_count_min = 0;
     // Servo ignores this in private windows.
     let cache = std::path::Path::new(folder).join("http-cache.sqlite3");
     prefs.network_http_disk_cache = cache.to_string_lossy().into_owned();
@@ -1091,8 +1336,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         proxy,
         lists: LazyCell::new(Box::new(|| lists.join().ok().flatten())),
         canvas: RefCell::default(),
+        retire_canvas: Cell::default(),
+        minimized: Cell::default(),
         debug: Cell::default(),
-        measuring: Cell::default(),
+        checks: RefCell::default(),
+        next_measure: Cell::default(),
         ticks: Cell::default(),
         pages: RefCell::default(),
         popups: RefCell::default(),

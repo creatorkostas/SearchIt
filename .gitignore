@@ -1,2 +1,5 @@
 /target/
+/.impeccable/
 .env
+.env.*
+!.env.example

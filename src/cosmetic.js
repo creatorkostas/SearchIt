@@ -1,9 +1,8 @@
 // Runs before any script of the page: applies what the filter lists say about this site.
-(()=>{
- const host=window.chrome?.webview?.hostObjects
+((host=window.chrome?.webview?.hostObjects,onSelectors,found)=>{
  if(!host||!/^https?:$/.test(location.protocol))return
- let found
- try{found=JSON.parse(host.sync.searchit.rules(location.href))}catch{}
+ // Servo already supplies the parsed rules. WebView2 reads the host object's JSON.
+ if(found===undefined)try{found=JSON.parse(host.sync.searchit.rules(location.href))}catch{}
  if(!found)return
  const {css,rules,calls,generic}=found
  if(calls.length)(()=>{
@@ -15,6 +14,14 @@
  // Pages may replace the list of sheets, so this is checked again after changes.
  const attach=()=>{if(!document.adoptedStyleSheets.includes(sheet))document.adoptedStyleSheets=[...document.adoptedStyleSheets,sheet]}
  const add=rule=>{try{sheet.insertRule(rule,sheet.cssRules.length)}catch{}}
+ // Keep the installed rules, not an unbounded history of page-generated names.
+ const hidden=new Set()
+ const hideSelectors=selectors=>selectors?.forEach(s=>{
+  if(hidden.has(s))return
+  hidden.add(s)
+  add(s+'{display:none!important}')
+ })
+ onSelectors?.(hideSelectors)
  const pattern=s=>{const m=/^\/(.+)\/([a-z]*)$/s.exec(s);return m?new RegExp(m[1],m[2]):new RegExp(s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'))}
  const styled=pseudo=>arg=>{
   const i=arg.indexOf(':'),name=arg.slice(0,i).trim(),value=arg.slice(i+1).trim(),re=/^\/.+\/[a-z]*$/.test(value)?pattern(value):null
@@ -60,32 +67,55 @@
  // Most lists only name classes and ids. SearchIt knows which of them to hide.
  const ids=new Set(),names=new Set(),lists=new Set()
  const survey=nodes=>{
-  const found=[[],[]]
+  let found=[[],[]],size=0
+  const send=()=>{
+   if(!size)return
+   host.searchit.hide(location.href,JSON.stringify(found)).then(s=>hideSelectors(JSON.parse(s))).catch(()=>{})
+   found=[[],[]];size=0
+  }
+  // The Servo bridge accepts 128 KiB per message. Allow for JSON escaping
+  // and UTF-8 so one large document can't silently lose its entire batch.
+  const collect=(kind,value)=>{
+   const cost=6*value.length+3
+   if(size+cost>128*1024-8)send()
+   found[kind].push(value);size+=cost
+  }
   const look=e=>{
    const id=e.getAttribute('id'),list=e.getAttribute('class')
-   if(id&&!ids.has(id)){ids.add(id);found[1].push(id)}
+   if(id&&!ids.has(id)){ids.add(id);collect(1,id)}
    // Many elements share one list of classes, so most are done after this check.
    if(!list||lists.has(list))return
    lists.add(list)
-   for(const c of list.split(/\s+/))if(c&&!names.has(c)){names.add(c);found[0].push(c)}
+   for(const c of list.split(/\s+/))if(c&&!names.has(c)){names.add(c);collect(0,c)}
   }
-  for(const e of changed)look(e)
-  changed.clear()
+  // Batches can include both an inserted subtree and later changes several
+  // levels below it. Only the outermost inserted roots need a selector scan.
+  const covered=e=>{
+   for(let p=e.parentNode;p;p=p.parentNode)if(nodes.has(p))return true
+   return false
+  }
   for(const n of nodes){
-   // A page arrives piece by piece, and looking into the outer piece covers the ones inside.
-   if(nodes.has(n.parentNode))continue
+   if(!n.isConnected||nodes.size>1&&covered(n))continue
    look(n)
-   n.querySelectorAll('[id],[class]').forEach(look)
+   if(n.childElementCount)n.querySelectorAll('[id],[class]').forEach(look)
   }
-  if(found[0].length||found[1].length)host.searchit.hide(location.href,JSON.stringify(found)).then(s=>JSON.parse(s)?.forEach(s=>add(s+'{display:none!important}'))).catch(()=>{})
+  for(const e of changed)if(e.isConnected&&!nodes.has(e)&&(!nodes.size||!covered(e)))look(e)
+  changed.clear()
+  // These caches only avoid repeat lookups. A recycled ID or class still
+  // matches the original sheet, and a repeated reply can't add a second rule.
+  if(lists.size>=2048)lists.clear()
+  if(ids.size>=4096)ids.clear()
+  if(names.size>=8192)names.clear()
+  send()
  }
  let fresh=new Set(),timer
  const changed=new Set()
  const work=()=>{timer=null;const nodes=fresh;fresh=new Set();if(generic)survey(nodes);run()}
  attach()
+ if(document.documentElement){fresh.add(document.documentElement);timer=setTimeout(work,0)}
  new MutationObserver(list=>{
   for(const m of list)if(m.type==='attributes'){if(generic)changed.add(m.target)}else if(generic)for(const n of m.addedNodes)if(n.nodeType===1)fresh.add(n)
   timer??=setTimeout(work,document.readyState==='loading'?20:100)
  }).observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:['class','id']})
  addEventListener('DOMContentLoaded',()=>{clearTimeout(timer);work()},{once:true})
-})()
+})(/*HOST*/)

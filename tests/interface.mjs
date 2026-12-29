@@ -8,19 +8,26 @@ const u='http://127.0.0.1:'+srv.address().port
 let failed=false
 const a=await start(exe,'uiTest',{args:['--no-ubo']}),j=x=>a.shell.js(x),c=a.shell.cdp
 const ok=(n,v)=>{if(!v){failed=true;console.error('FAIL',n)}}
-const until=async(n,x)=>{for(let i=0;i<80;i++){if(await j(x))return;await delay(100)}ok(n,false)}
+const until=async(n,x,read=j)=>{for(let i=0;i<80;i++){if(await read(x))return;await delay(100)}ok(n,false)}
 const key=async(k,code,vk,mod=0)=>{await c('Input.dispatchKeyEvent',{type:'rawKeyDown',key:k,code,windowsVirtualKeyCode:vk,modifiers:mod});await c('Input.dispatchKeyEvent',{type:'keyUp',key:k,code,windowsVirtualKeyCode:vk,modifiers:mod})}
 const click=async(x,y,p=c,o={})=>{for(const type of ['mouseMoved','mousePressed','mouseReleased'])await p('Input.dispatchMouseEvent',{type,x,y,button:type==='mouseMoved'?'none':'left',clickCount:1,...o});await delay(250)}
 const at=async(sel,...m)=>{const [x,y]=await j(`(()=>{const r=document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`);await click(x,y)}
-await at('#address');await c('Input.insertText',{text:u+'/one'});await delay(300);ok('suggest opens',await j(`suggesting()&&address.value.endsWith('/one')`));await key('Enter','Enter',13);await delay(1500)
-ok('navigated + docked',await j(`active().title==='/one'&&pill.offsetTop===7`))
+let b
+try{
+await at('#address');await c('Input.insertText',{text:u+'/one'});await delay(300);ok('suggest opens',await j(`suggesting()&&address.value.endsWith('/one')`))
+const startTime=performance.now()
+await key('Enter','Enter',13)
+// The first native view may still be starting. Opening another tab before the
+// first load completes also races the history entry used by the next step.
+await until('navigated + docked',`active().title==='/one'&&!active().loading&&pill.offsetTop===7&&state.history[0]?.[1]===active().url`)
+console.log('First navigation and history ready in ms',Math.round(performance.now()-startTime))
 await at('#new');await c('Input.insertText',{text:'on'});await delay(300);ok('history suggestion',await j(`panel.querySelectorAll('.suggestion').length===1`))
-await key('ArrowDown','ArrowDown',40);await key('Enter','Enter',13);await delay(1200);ok('suggestion opened',await j(`active().title==='/one'&&local().length===2`))
+await key('ArrowDown','ArrowDown',40);await key('Enter','Enter',13);await until('suggestion opened',`active().title==='/one'&&!active().loading&&local().length===2`)
 await at('#menu');ok('menu',await j(`!panel.hidden`));await key('ArrowDown','ArrowDown',40);ok('menu keyboard',await j(`document.activeElement.innerText.startsWith('Command bar')`));await key('Escape','Escape',27);ok('esc closes',await j(`panel.hidden`))
 await c('Emulation.setFocusEmulationEnabled',{enabled:true});await j(`window.asked=0;window.post=chrome.webview.postMessage.bind(chrome.webview);chrome.webview.postMessage=m=>{asked+=m.includes('"focus"');post(m)};0`);await at('#menu');ok('menu keeps the focus it has',await j(`!panel.hidden&&!asked`));await key('Escape','Escape',27);await c('Emulation.setFocusEmulationEnabled',{enabled:false})
 await at('#star');ok('bookmark+toast',await j(`state.bookmarks.length===1&&!$('toast').hidden`))
 const page=await a.connect('native-default',t=>t.url.endsWith('/one'))
-await j(`open('${u}/two')`);await delay(900);ok('back enabled',await j(`active().back&&!$('back').disabled`));await at('#back');await delay(700);ok('went back',await j(`active().title==='/one'&&active().forward`))
+await j(`open('${u}/two')`);await until('back enabled',`active().title==='/two'&&active().back&&!$('back').disabled`);await at('#back');await until('went back',`active().title==='/one'&&active().forward`)
 await j(`state.theme='light';render()`);await delay(300)
 const pages=await a.connect('native-default',t=>t.url.endsWith('/one'))
 ok('theme reaches pages',await pages.js(`matchMedia('(prefers-color-scheme: light)').matches`))
@@ -37,12 +44,16 @@ await c('Input.dispatchMouseEvent',{type:'mouseMoved',x:3,y:300});await delay(30
 await j(`ask('New workspace',s=>space(s),'Name, such as Work','Create')`);await delay(200);await j('hide()')
 // persistence
 await j(`flush()`);await delay(500);await a.stop()
-const b=await start(exe,'uiTest',{keep:true,args:[u+'/fromcli']});await delay(1500)
-ok('session restored + url argument',await b.shell.js(`state.spaces.includes('Work')&&state.bookmarks.length===1&&active().title==='/fromcli'`))
-const second=spawn(exe,['--profile','uiTest',u+'/second']);const code=await new Promise(r=>second.on('exit',r));await delay(1500)
-ok('second launch hands over',code===0&&await b.shell.js(`active().title==='/second'`))
+b=await start(exe,'uiTest',{keep:true,args:[u+'/fromcli']})
+await until('session restored + url argument',`state.spaces.includes('Work')&&state.bookmarks.length===1&&active().title==='/fromcli'`,b.shell.js)
+const second=spawn(exe,['--profile','uiTest',u+'/second']);const code=await new Promise(r=>second.on('exit',r))
+ok('second launch exits cleanly',code===0)
+await until('second launch hands over',`active().title==='/second'`,b.shell.js)
 await b.shell.js(`send('maximize')`);await delay(900);ok('maximized',await b.shell.js(`$('max').title==='Restore'`))
-await b.stop();srv.close()
+}finally{
+ for(const app of [a,b])if(app&&app.child.exitCode===null&&app.child.signalCode===null)await app.stop()
+ srv.close()
+}
 if(failed)process.exit(1)
 console.log('Interface test passed')
 process.exit()

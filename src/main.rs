@@ -1,6 +1,7 @@
 // Opening SearchIt from Explorer must not bring up a console window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod agent;
+mod app_id;
 #[cfg(feature = "desktop-bench")]
 mod bench;
 mod block;
@@ -532,8 +533,10 @@ impl Browser {
         }
         if !v["log"].is_null() {
             let mut entry = v["log"].take();
-            if !entry["speed"].is_null() {
-                entry["speed"]["process"] = self.servo.used(container);
+            for kind in ["speed", "video"] {
+                if entry[kind].is_object() {
+                    entry[kind]["process"] = self.servo.used(container);
+                }
             }
             debug::servo(v["id"].as_u64().unwrap_or(0), entry);
             return;
@@ -559,7 +562,7 @@ impl Browser {
             self.emit(json!(["title", id, v["title"]]));
         } else if !v["popup"].is_null() {
             let url = v["popup"].as_str().unwrap_or("");
-            if web_url(url) && !block::popup(url, "") {
+            if web_url(url) && !block::popup(url, v["opener"].as_str().unwrap_or("")) {
                 self.emit(json!(["popup", id, url]));
             }
         } else if !v["idle"].is_null() {
@@ -571,7 +574,26 @@ impl Browser {
             self.emit(json!(["page", id, v]));
         }
     }
+    fn save_session(&self, state: &str) -> Result<(), String> {
+        let path = self.root.join("session.json");
+        let temp = path.with_extension("tmp");
+        fs::write(&temp, state)
+            .and_then(|_| fs::rename(temp, path))
+            .map_err(|e| e.to_string())
+    }
+
     fn ui(&mut self, s: &str) -> Result<(), String> {
+        // The shell already serialized this potentially large snapshot. Validate
+        // the complete payload without allocating a second tree of tabs/icons.
+        // Other envelope shapes still use the ordinary command parser below.
+        if !self.private
+            && let Some(state) = s.strip_prefix(r#"{"op":"save","state":"#)
+                .and_then(|rest| rest.strip_suffix('}'))
+            && state.starts_with('{')
+            && let Ok(raw) = serde_json::from_str::<&serde_json::value::RawValue>(state)
+        {
+            return self.save_session(raw.get());
+        }
         let a: Value = serde_json::from_str(s).map_err(|e| e.to_string())?;
         let id = a["id"].as_u64().unwrap_or(0);
         let op = a["op"].as_str().unwrap_or("");
@@ -608,12 +630,7 @@ impl Browser {
                 self.window
                     .set_visible(!std::env::args().any(|a| a == "--test-ui"));
             }
-            "save" if !self.private => {
-                let temp = path.with_extension("tmp");
-                fs::write(&temp, a["state"].to_string())
-                    .and_then(|_| fs::rename(temp, path))
-                    .map_err(|e| e.to_string())?;
-            }
+            "save" if !self.private => self.save_session(&a["state"].to_string())?,
             "consent" => {
                 let enabled = a["enabled"] == true;
                 if self.ubo != enabled {
@@ -829,6 +846,16 @@ impl Browser {
                 let (folder, flags) = self.servo_start(name);
                 self.servo
                     .warm(name, self.window.hwnd(), &folder, flags, &self.proxy)?;
+                // The engine can change before the initial WebView2 controller
+                // finishes opening. Cancel that speculative work as well.
+                if !self.ubo && let Some((_, warm)) = self.warm.take() {
+                    warm.borrow_mut().close();
+                }
+                if self.tabs.is_empty() && !self.ubo {
+                    // Servo has its own lists. Release the speculative WebView2
+                    // copy, including a load still in progress at engine switch.
+                    block::reload();
+                }
             }
             // Nobody uses Servo any more, so its programs end.
             "cool" => self.servo.clear(),
@@ -892,6 +919,11 @@ impl Browser {
                     native::shape(b, self.window.scale_factor(), &a);
                 }
                 self.servo.arrange(self.window.hwnd());
+                if self.tabs.is_empty() && !self.ubo && !visible.is_empty() {
+                    // No content WebView2 controller needs the desktop lists.
+                    // A fallback starts loading them again in create().
+                    block::reload();
+                }
             }
             "drop" => {
                 self.servo.close(id);
@@ -1072,6 +1104,7 @@ fn page_folder(root: &std::path::Path, site: bool, container: &str) -> PathBuf {
     ))
 }
 fn main() {
+    app_id::set();
     // The installer calls these to list SearchIt among the browsers and to remove it.
     match std::env::args().nth(1).as_deref() {
         Some("--register") => std::process::exit(native::register().is_err().into()),
@@ -1230,10 +1263,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             && !flag("--no-ubo")
             && had("extension")
             && saved.as_ref().is_some_and(|s| !s["full"].is_null());
-    // An agent's browser may never open a page, so it waits for the first one.
+    // Servo loads its own filters. On a Servo startup let create() start the
+    // second copy when a WebView2 page actually needs it.
+    let start_servo = saved.as_ref().is_some_and(|s| s["web"] == "servo") && servo::installed();
     if !ubo && !agent {
         block::set_full(saved.as_ref().is_none_or(|s| s["full"] != false));
-        block::prepare();
+        if !start_servo {
+            block::prepare();
+        }
     }
     let site = ubo || !agent && !private && (had("extension") || had("site"));
     let mut servo = servo::Servo::default();
@@ -1248,7 +1285,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .and_then(|t| t["container"].as_str())
             .filter(|s| safe_name(s))
             .unwrap_or("default");
-        if saved["web"] == "servo" && servo::installed() {
+        if start_servo {
             let folder = root.join(format!("servo-{container}"));
             let flags: &[&str] = if saved["full"] == false {
                 &["--basic"]
@@ -1270,6 +1307,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let mut context = WebContext::new(Some(root.join("shell")));
         let p = proxy.clone();
         let b = WebViewBuilder::new_with_web_context(&mut context)
+            // This environment draws only our local HTML controls. Rasterizing
+            // them in software avoids a second GPU working set. Web content
+            // has separate environments and keeps hardware acceleration.
+            .with_additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI --disable-gpu")
             .with_background_color(if window.theme() == Theme::Dark {
                 (32, 38, 40, 255)
             } else {
@@ -1371,6 +1412,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let trim = !flag("--no-idle-trim");
     let sleep = agent && trim && flag("--sleep-idle");
     let mut suspended = false;
+    let mut minimized = false;
     events.run(move |event, _, flow| {
         if trim
             && matches!(
@@ -1407,6 +1449,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         let mut wake = trim_at;
+        if let Some(at) = app.servo.expire_standby() {
+            wake = Some(wake.map_or(at, |t| t.min(at)));
+        }
         for (&id, tab) in &mut app.tabs {
             if let Some(deadline) = tab.boot_deadline {
                 if deadline <= Instant::now() {
@@ -1434,8 +1479,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             Event::WindowEvent {
                 event: WindowEvent::Resized(size),
                 ..
-                // Minimizing reports a sliver; pages keep their size, so agents can go on working.
-            } if !app.window.is_minimized() => {
+            } => {
+                let hidden = app.window.is_minimized();
+                if hidden != minimized && app.bar.is_some() {
+                    minimized = hidden;
+                    app.servo.tell_all("minimized", json!({"op":"minimized","on":hidden}));
+                }
+                // Minimizing reports a sliver. Keep the viewport and any agents intact.
+                if hidden {
+                    return;
+                }
                 let size = size.to_logical::<f64>(app.window.scale_factor());
                 if let Some(b) = &app.bar {
                     let _ = b.set_bounds(bounds(0., 0., size.width, size.height));
@@ -1689,7 +1742,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 Cmd::Lists => {
                     block::reload();
-                    block::prepare();
+                    if !app.tabs.is_empty() {
+                        block::prepare();
+                    }
                 }
                 Cmd::Launch => {
                     for entry in fs::read_dir(&app.root).into_iter().flatten().flatten() {

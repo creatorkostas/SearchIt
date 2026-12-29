@@ -1,4 +1,4 @@
 [submodule "servo"]
 	path = servo
-	url = git@github.com:creatorkostas/servo.git
+	url = https://github.com/creatorkostas/servo.git
 	branch = main

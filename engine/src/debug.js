@@ -21,5 +21,5 @@
       const q=v.getVideoPlaybackQuality(),b=v.buffered
       tell('video',{size:v.videoWidth+'x'+v.videoHeight,at:Math.round(v.currentTime),frames:q.totalVideoFrames,dropped:q.droppedVideoFrames,stalls:stalls.get(v)||0,ahead:b.length?Math.round(b.end(b.length-1)-v.currentTime):0,rate:v.playbackRate,hidden:document.hidden,error:v.error?.message})
     }
-  },30000)
+  },/*VIDEO_SAMPLE_MS*/30000)
 })()
