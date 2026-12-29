@@ -1,0 +1,63 @@
+name: PR checks
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  syntax:
+    name: SearchIt static checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Check added lines for whitespace errors and conflict markers
+        # The first parent of GitHub's PR merge commit is the base branch.
+        run: git diff --check HEAD^1 HEAD
+
+      - name: Parse Rust without compiling or rewriting files
+        run: |
+          git ls-files -z -- '*.rs' | xargs -0 rustfmt +stable --edition 2024 --emit stdout --config skip_children=true -- > /dev/null
+
+      - name: Check JavaScript and the browser toolbar
+        run: |
+          git ls-files -z -- '*.js' '*.mjs' | xargs -0 -n 1 node --check --
+          node <<'JS'
+          const html = require('node:fs').readFileSync('src/bar.html', 'utf8');
+          const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gi)];
+          if (!scripts.length) throw new Error('No inline script found in src/bar.html');
+          for (const [, source] of scripts) {
+            new (require('node:vm').Script)(source, { filename: 'src/bar.html' });
+          }
+          JS
+
+      - name: Parse Cargo manifests and lockfiles
+        shell: python
+        run: |
+          import tomllib
+          from pathlib import Path
+          for folder in (Path("."), Path("engine")):
+              for name in ("Cargo.toml", "Cargo.lock"):
+                  with (folder / name).open("rb") as file:
+                      tomllib.load(file)
+
+      - name: Check PowerShell syntax
+        shell: pwsh
+        run: |
+          foreach ($file in (git ls-files -- '*.ps1')) {
+            $errors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile(
+              (Resolve-Path -LiteralPath $file).Path, [ref]$null, [ref]$errors)
+            if ($errors) { throw ($errors -join "`n") }
+          }

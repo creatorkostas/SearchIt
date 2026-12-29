@@ -1,0 +1,23 @@
+name: Feature request
+description: Suggest an improvement for browsing or working with agents.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe a specific task and where SearchIt gets in the way.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: How should SearchIt work?
+      description: Walk through what you would do and what you would expect to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What have you tried so far?
+      description: Share workarounds, alternatives or examples if you have them.

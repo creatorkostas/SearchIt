@@ -1,0 +1,51 @@
+name: Bug report
+description: Report a crash, incorrect behavior or a problem with an agent.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. Remove passwords, tokens, private URLs and personal data from logs and screenshots.
+  - type: input
+    id: version
+    attributes:
+      label: SearchIt version and Windows version
+      placeholder: "SearchIt v0.1.0 portable on Windows 11 24H2"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where did this happen?
+      options:
+        - Desktop browser
+        - Agent or MCP
+        - Installation or updates
+        - Website or documentation
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Include the engine, agent client or command if relevant. Use a public example where possible.
+      placeholder: |
+        1. Open a new workspace.
+        2. Open two tabs in split view.
+        3. Close the second tab.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead?
+      description: Include any error message and how often the problem happens.
+    validations:
+      required: true
