@@ -2,7 +2,9 @@
 
 SearchIt is a Windows browser for everyday browsing and AI agents. Organize tabs in workspaces, compare up to four pages, or connect Codex and Claude Code through MCP.
 
-[Website](https://creatorkostas.github.io/SearchIt/) · [Build from source](#run) · [Connect an agent](#connect-codex-or-claude-code) · [Optional Servo engine](#servo-the-second-engine)
+**[Download for Windows x64](https://github.com/creatorkostas/SearchIt/releases/latest/download/SearchIt-Setup.exe)** · [Portable ZIP](https://github.com/creatorkostas/SearchIt/releases/latest/download/SearchIt-Windows-x64.zip) · [Release notes](https://github.com/creatorkostas/SearchIt/releases/latest) · [SHA-256 checksums](https://github.com/creatorkostas/SearchIt/releases/latest/download/SHA256SUMS.txt)
+
+[Website](https://creatorkostas.github.io/SearchIt/) · [Build from source](#build-from-source) · [Connect an agent](#connect-codex-or-claude-code) · [Optional Servo engine](#servo-the-second-engine)
 
 ![SearchIt showing a travel guide and an itinerary in split view](docs/assets/split.webp)
 
@@ -95,7 +97,16 @@ The sections below explain how these work and where their limits are.
 
 ## Run
 
-There is no public installer yet. For a standard build, install Git, Rust stable for MSVC, Visual Studio C++ Build Tools, Node.js and the WebView2 Runtime. Run these commands in PowerShell.
+Both Windows x64 downloads use the Microsoft Edge WebView2 Runtime. The files are unsigned, so Windows may show a SmartScreen warning.
+
+- **[Windows installer](https://github.com/creatorkostas/SearchIt/releases/latest/download/SearchIt-Setup.exe)** — Run `SearchIt-Setup.exe` to install for your account without administrator rights. Open SearchIt from the Start menu.
+- **[Portable ZIP](https://github.com/creatorkostas/SearchIt/releases/latest/download/SearchIt-Windows-x64.zip)** — Extract the entire ZIP into a writable folder and run `searchit.exe`. Keep the filter files and `uBlock0.chromium` folder next to it for ad blocking and the optional extension.
+
+To uninstall, go to **Windows Settings → Apps**. The uninstaller keeps your bookmarks, history, passwords and sign-ins unless you choose to delete them.
+
+### Build from source
+
+Install Git, Rust stable for MSVC, Visual Studio C++ Build Tools, Node.js and the WebView2 Runtime. Run these commands in PowerShell.
 
 ```powershell
 git clone https://github.com/creatorkostas/SearchIt.git
@@ -106,12 +117,6 @@ cargo build --release --locked
 ```
 
 The setup script downloads the official [uBlock Origin 1.77.4 Chromium archive](https://github.com/gorhill/uBlock/releases/tag/1.77.4), checks its SHA-256 digest, unpacks it next to the debug and release builds, and packs its scriptlets for the built-in blocker. The extension includes its own LICENSE.txt and filter list notices. The packed scriptlets are its code, under the same GPLv3 license. See the [extension source](https://github.com/gorhill/uBlock/tree/1.77.4). The browser can build offline after Cargo dependencies are cached. Node is used for this setup and for tests.
-
-### If you already have a packaged build
-
-Run **SearchIt-Setup.exe**. It installs for your Windows account without administrator rights and adds SearchIt to the Start menu. Remove it from **Windows Settings → Apps**. The uninstaller asks whether to delete your bookmarks, history, passwords and sign-ins, and keeps them unless you choose Yes.
-
-Or extract the entire portable ZIP into a writable folder and run **searchit.exe**. Keep the files next to it: the **filters** and **ubo** files hold the ad blocking rules, and **uBlock0.chromium** is the optional extension. Without them, protection falls back to the small embedded host list.
 
 ## Faster reading
 
@@ -172,7 +177,7 @@ To publish a release:
 
 1. Raise **version** in Cargo.toml and run **cargo build --release**, which also updates Cargo.lock.
 2. Run **.\scripts\package.ps1**, commit and push. It builds the ZIP and the installer. The first run downloads Inno Setup into target\inno and checks its SHA-256 digest.
-3. Run the **gh release create** command it prints, or create a release on GitHub with the tag **v** plus that version and attach both files. The updater needs **SearchIt-Windows-x64.zip** under that exact name.
+3. Generate **SHA256SUMS.txt** for both downloads. Attach it alongside **SearchIt-Setup.exe** and **SearchIt-Windows-x64.zip** when publishing the GitHub release tagged **v** plus the version. Keep these names unchanged so the download links and updater continue to work.
 
 Drafts and pre-releases are not offered. The repository must be public and match **repository** in Cargo.toml.
 

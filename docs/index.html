@@ -18,6 +18,7 @@
     <nav aria-label="Main" id="links">
       <a href="#browser">Features</a>
       <a href="#agents">For agents</a>
+      <a href="#setup">Downloads</a>
       <a href="#faq">FAQ</a>
     </nav>
   </header>
@@ -27,7 +28,7 @@
         <h1>A browser for you<br>and <em>your agents.</em></h1>
         <p>SearchIt brings super-fast tab switching to Windows and lets AI agents run up to 20 steps in one call.</p>
         <div class="actions">
-          <a class="button primary" href="#setup"><i data-icon="windows"></i>Set up on Windows</a>
+          <a class="button primary" href="https://github.com/creatorkostas/SearchIt/releases/latest/download/SearchIt-Setup.exe"><i data-icon="windows"></i>Download for Windows</a>
           <a class="button secondary" href="#agents"><i data-icon="terminal"></i>Connect an agent</a>
         </div>
       </div>
@@ -62,7 +63,11 @@
       <div class="wrap">
         <h2 id="browser">Browse in workspaces</h2><p>Group tabs by project, compare pages side by side and block ads and trackers. Enable JavaScript to try the interactive preview.</p>
         <h2 id="agents">Connect an agent</h2><p>In the folder containing searchit.exe, run <code>codex mcp add searchit -- .\searchit.exe --mcp</code> in PowerShell, then restart your client.</p>
-        <h2 id="setup">Get started on Windows</h2><p>There’s no public installer yet. To build <a href="https://github.com/creatorkostas/SearchIt">SearchIt from source</a>, install Git, Rust stable for MSVC, Visual Studio C++ Build Tools, Node.js and the WebView2 Runtime. Then run these PowerShell commands.</p>
+        <h2 id="setup">Download for Windows x64</h2>
+        <p><a href="https://github.com/creatorkostas/SearchIt/releases/latest/download/SearchIt-Setup.exe">Run the installer</a> or extract the <a href="https://github.com/creatorkostas/SearchIt/releases/latest/download/SearchIt-Windows-x64.zip">portable ZIP</a> and open <code>searchit.exe</code>. Both use the Microsoft Edge WebView2 Runtime.</p>
+        <p><a href="https://github.com/creatorkostas/SearchIt/releases/latest">Release notes</a> · <a href="https://github.com/creatorkostas/SearchIt/releases/latest/download/SHA256SUMS.txt">SHA-256 checksums</a></p>
+        <h3>Build from source</h3>
+        <p>Install Git, Rust stable for MSVC, Visual Studio C++ Build Tools, Node.js and the WebView2 Runtime. Then run these PowerShell commands.</p>
         <pre>git clone https://github.com/creatorkostas/SearchIt.git
 cd SearchIt
 .\scripts\get-ubo.ps1
