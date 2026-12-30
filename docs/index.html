@@ -26,7 +26,7 @@
     <div class="hero wrap">
       <div class="intro">
         <h1>A browser for you<br>and <em>your agents.</em></h1>
-        <p>SearchIt brings super-fast tab switching to Windows and lets AI agents run up to 20 steps in one call.</p>
+        <p>Organize tabs into workspaces, compare up to four pages and let AI agents run up to 20 steps in one call on Windows.</p>
         <div class="actions">
           <a class="button primary" href="https://github.com/creatorkostas/SearchIt/releases/latest/download/SearchIt-Setup.exe"><i data-icon="windows"></i>Download for Windows</a>
           <a class="button secondary" href="#agents"><i data-icon="terminal"></i>Connect an agent</a>
@@ -62,9 +62,12 @@
     <noscript>
       <div class="wrap">
         <h2 id="browser">Browse in workspaces</h2><p>Group tabs by project, compare pages side by side and block ads and trackers. Enable JavaScript to try the interactive preview.</p>
+        <h2 id="tools">In development</h2>
+        <p>Development builds add tab previews, adjustable split views and a customizable new tab page. Open <strong>Menu → Browser tools</strong> to search loaded tabs, save a workspace, check resource usage, manage sleeping tabs, customize sites or inspect blocked requests. <a href="https://github.com/creatorkostas/SearchIt#browser-tools">Read the browser tools guide</a>. These features are newer than v0.2.0.</p>
         <h2 id="agents">Connect an agent</h2><p>In the folder containing searchit.exe, run <code>codex mcp add searchit -- .\searchit.exe --mcp</code> in PowerShell, then restart your client.</p>
         <h2 id="setup">Download for Windows x64</h2>
         <p><a href="https://github.com/creatorkostas/SearchIt/releases/latest/download/SearchIt-Setup.exe">Run the installer</a> or extract the <a href="https://github.com/creatorkostas/SearchIt/releases/latest/download/SearchIt-Windows-x64.zip">portable ZIP</a> and open <code>searchit.exe</code>. Both use the Microsoft Edge WebView2 Runtime.</p>
+        <p>Both downloads include the experimental Servo engine. WebView2 is the default. <a href="https://github.com/creatorkostas/SearchIt#servo-the-second-engine">Read about Servo’s limitations</a> before switching.</p>
         <p><a href="https://github.com/creatorkostas/SearchIt/releases/latest">Release notes</a> · <a href="https://github.com/creatorkostas/SearchIt/releases/latest/download/SHA256SUMS.txt">SHA-256 checksums</a></p>
         <h3>Build from source</h3>
         <p>Install Git, Rust stable for MSVC, Visual Studio C++ Build Tools, Node.js and the WebView2 Runtime. Then run these PowerShell commands.</p>
@@ -73,13 +76,13 @@ cd SearchIt
 .\scripts\get-ubo.ps1
 cargo build --release --locked
 .\target\release\searchit.exe</pre>
-        <h2 id="faq">Does SearchIt collect telemetry?</h2><p>No. SearchIt uses the WebView2 Runtime installed on Windows.</p>
+        <h2 id="faq">Does SearchIt collect telemetry?</h2><p>No. The optional debug log stays on your PC.</p>
       </div>
     </noscript>
   </main>
   <footer class="wrap">
     <a class="brand" href="#top"><img src="assets/searchit.svg" width="30" height="30" alt="">SearchIt</a>
-    <span>Built for Windows with Rust and WebView2</span>
+    <span>Built for Windows with Rust, WebView2 and Servo</span>
     <a href="#top">Back to top <i data-icon="up"></i></a>
   </footer>
 </body>

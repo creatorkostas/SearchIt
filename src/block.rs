@@ -198,16 +198,20 @@ pub fn install(view: &WebView, policy: Rc<Policy>, lists: bool) -> windows_core:
                         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA => "media",
                         _ => "",
                     };
+                    let mut blocked = false;
                     let denied = policy.disabled.contains(resource)
                         || (policy.readonly
                             && !matches!(method.as_str(), "GET" | "HEAD" | "OPTIONS"))
                         || (http
                             && url::Url::parse(&url).map_or(!policy.allow.is_empty(), |u| {
                                 let host = u.host_str().unwrap_or("");
-                                (blocked_host(host) && !paused(&source.borrow()))
-                                    || (!policy.allow.is_empty() && !policy.allow.contains(host))
+                                blocked = blocked_host(host) && !paused(&source.borrow());
+                                blocked || (!policy.allow.is_empty() && !policy.allow.contains(host))
                             }));
                     if denied {
+                        if blocked {
+                            crate::block_stats::record(&source.borrow(), &url, "host rule");
+                        }
                         return respond(&env, &args, (403, "Blocked"), "", b"");
                     }
                     let Some(engines) = engines().filter(|_| http && lists) else {
@@ -260,6 +264,9 @@ pub fn install(view: &WebView, policy: Rc<Policy>, lists: bool) -> windows_core:
                             None => Ok(()),
                         };
                     }
+                    let site = source.borrow();
+                    crate::block_stats::record(if top { &url } else { &site }, &url, ty);
+                    drop(site);
                     if top && full {
                         let html = BLOCKED_PAGE.as_bytes();
                         return respond(&env, &args, (403, "Blocked"), "text/html", html);

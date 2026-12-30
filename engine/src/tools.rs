@@ -24,7 +24,8 @@ impl Page {
         };
         let Some(host) = url.host_str() else { return };
         let sites = app.hidden.borrow();
-        if refresh || sites[host.strip_prefix("www.").unwrap_or(host)].is_array() {
+        let host = host.strip_prefix("www.").unwrap_or(host);
+        if refresh || sites[host].is_array() || sites["$css"][host].is_string() {
             view.evaluate_javascript(removed::script(host, &sites), |_| {});
         }
     }

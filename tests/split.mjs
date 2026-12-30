@@ -20,7 +20,9 @@ try{
  await j(`$('split').onclick()`);ok('menu offers the others',await j(`['/b','/c','/d','Another page','Close split view'].every(s=>panel.textContent.includes(s))`));await j('hide()')
  await j(`addPane(${tab('/c')})`);let [x,y,z]=await sizes(['/a','/e','/c']);ok('three pages',y===z&&x.split('x')[0]===y.split('x')[0]&&Math.abs(x.split('x')[1]-2*y.split('x')[1])<3,[x,y,z].join())
  await j(`addPane(${tab('/d')})`);const four=await sizes(['/a','/e','/c','/d']);ok('four equal pages',new Set(four).size===1&&four[0]===y,four.join())
- ok('no fifth page',await j(`!canAdd(${tab('/b')})`));await j(`$('split').onclick()`);ok('full menu only closes',await j(`panel.querySelectorAll('button').length===1`));await j('hide()')
+ ok('no fifth page',await j(`!canAdd(${tab('/b')})`));await j(`$('split').onclick()`)
+ await same('full split offers layout controls only',`Array.from(panel.querySelectorAll('button'),b=>b.querySelector('span').textContent).join()`,'Swap with next pane,Balance panes,Close split view')
+ await j('hide()')
  // Focus moves the toolbar and the outline to that page
  await j(`send('page',{id:${tab('/c')}.id})`);await until('focused page leads',`active().title==='/c'`);await same('split stays',names,'/a,/e,/c,/d')
  ok('outline follows',await j(`(()=>{const r=$('ring'),w=JSON.parse(previousLayout)[0].find(v=>v[0]===state.active);return !r.hidden&&r.offsetLeft===Math.round(w[1]-2)&&r.offsetTop===Math.round(w[2]-2)})()`))

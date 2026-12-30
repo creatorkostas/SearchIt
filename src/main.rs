@@ -5,6 +5,8 @@ mod app_id;
 #[cfg(feature = "desktop-bench")]
 mod bench;
 mod block;
+mod block_stats;
+mod resources;
 mod debug;
 mod import;
 mod lists;
@@ -516,7 +518,8 @@ impl Browser {
         match op {
             "open" if !web_url(a["url"].as_str().unwrap_or("")) => {}
             "open" | "back" | "forward" | "reload" | "stop" | "zoom" | "sleep" | "resume"
-            | "find" | "print" | "reader" | "zap" | "rate" | "pip" | "mini" | "tools" | "mute" | "prompt" => {
+            | "find" | "print" | "reader" | "zap" | "rate" | "pip" | "mini" | "tools" | "mute" | "prompt"
+            | "thumbnail" | "tab-search" => {
                 self.servo.tell(id, a.clone());
                 match op {
                     "open" => self.recorded(id, json!({"action":"open","url":a["url"]})),
@@ -568,6 +571,10 @@ impl Browser {
             }
             return;
         }
+        if v["blockStats"].is_object() {
+            self.emit(json!(["block-stats",v["token"],v["blockStats"],container]));
+            return;
+        }
         let id = v["id"].as_u64().unwrap_or(0);
         if self.servo.container(id) != Some(container) {
             return;
@@ -600,8 +607,8 @@ impl Browser {
             self.emit(json!(["page", id, v]));
         }
     }
-    fn save_session(&self, state: &str) -> Result<(), String> {
-        let path = self.root.join("session.json");
+    fn save_local(&self, file: &str, state: &str) -> Result<(), String> {
+        let path = self.root.join(file);
         let temp = path.with_extension("tmp");
         fs::write(&temp, state)
             .and_then(|_| fs::rename(temp, path))
@@ -618,7 +625,7 @@ impl Browser {
             && state.starts_with('{')
             && let Ok(raw) = serde_json::from_str::<&serde_json::value::RawValue>(state)
         {
-            return self.save_session(raw.get());
+            return self.save_local("session.json", raw.get());
         }
         let a: Value = serde_json::from_str(s).map_err(|e| e.to_string())?;
         let id = a["id"].as_u64().unwrap_or(0);
@@ -631,6 +638,8 @@ impl Browser {
         }
         if op == "clear" {
             if a["history"] == true {
+                block_stats::report(true);
+                self.servo.broadcast(json!({"op":"block-stats","reset":true}));
                 debug::erase(&self.root);
             }
             let name = a["container"].as_str().filter(|s| safe_name(s));
@@ -642,6 +651,41 @@ impl Browser {
             self.servo.erase(name, &a, &folder, flags, &self.proxy)?;
         }
         match op {
+            "resources" => self.emit(json!(["resources", resources::sample(self)])),
+            "snapshots" if !self.private => {
+                if a["items"].is_array() {
+                    self.save_local("snapshots.json", &a["items"].to_string())?;
+                } else {
+                    let items = match fs::read(self.root.join("snapshots.json")) {
+                        Ok(bytes) => serde_json::from_slice::<Vec<Value>>(&bytes)
+                            .map_err(|_| "Could not read the saved snapshots")?,
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+                        Err(e) => return Err(e.to_string()),
+                    };
+                    self.emit(json!(["snapshots", items]));
+                }
+            }
+            "wallpaper" if !self.private => {
+                let path = self.root.join("wallpaper.txt");
+                if let Some(data) = a["data"].as_str() {
+                    if data.is_empty() {
+                        if path.exists() {
+                            fs::remove_file(path).map_err(|e| e.to_string())?;
+                        }
+                    } else if data.starts_with("data:image/jpeg;base64,") && data.len() <= 3_000_000 {
+                        self.save_local("wallpaper.txt", data)?;
+                    }
+                } else if let Ok(data) = fs::read_to_string(path)
+                    && data.starts_with("data:image/jpeg;base64,") && data.len() <= 3_000_000
+                {
+                    self.emit(json!(["wallpaper", data]));
+                }
+            }
+            "memory" => self.emit(json!(["memory", resources::memory()])),
+            "block-stats" => {
+                self.emit(json!(["block-stats",a["token"],block_stats::report(a["reset"] == true)]));
+                self.servo.broadcast(a.clone());
+            }
             "handoff" => self.start_handoff(id, &a),
             "cancel-handoff" => self.handoffs.cancel(id),
             "ready" => {
@@ -664,7 +708,7 @@ impl Browser {
                 self.window
                     .set_visible(!std::env::args().any(|a| a == "--test-ui"));
             }
-            "save" if !self.private => self.save_session(&a["state"].to_string())?,
+            "save" if !self.private => self.save_local("session.json", &a["state"].to_string())?,
             "consent" => {
                 let enabled = a["enabled"] == true;
                 if self.ubo != enabled {
@@ -992,6 +1036,28 @@ impl Browser {
                         _ => {}
                     }
                     match op {
+                        "tab-search" => {
+                            let token = a["token"].clone();
+                            let script = format!("{}({},{})", include_str!("tab-search.js").trim(), a["query"], a["jump"] == true);
+                            let proxy = self.proxy.clone();
+                            native::cdp(&t.view, "Runtime.evaluate", json!({"expression":script,"returnByValue":true}), move |r| {
+                                let result = r.ok().map(|mut v| v["result"]["value"].take());
+                                let _ = proxy.send_event(Cmd::Page(id, json!({"tabSearch":result,"token":token})));
+                            }).map_err(|e| e.to_string())?;
+                        }
+                        "thumbnail" => {
+                            let proxy = self.proxy.clone();
+                            let token = a["token"].clone();
+                            let width = a["width"].as_f64().unwrap_or(1024.).clamp(1.,8192.);
+                            let height = a["height"].as_f64().unwrap_or(768.).clamp(1.,8192.);
+                            let scale = (320. / width).min(400. / height).min(1.);
+                            let params = json!({"format":"jpeg","quality":65,"captureBeyondViewport":false,
+                                "clip":{"x":0,"y":0,"width":width,"height":height,"scale":scale}});
+                            native::cdp(&t.view, "Page.captureScreenshot", params, move |r| {
+                                let data = r.ok().map(|mut v| v["data"].take());
+                                let _ = proxy.send_event(Cmd::Page(id, json!({"thumbnail":data,"token":token})));
+                            }).map_err(|e| e.to_string())?;
+                        }
                         "open" => {
                             let url = a["url"].as_str().unwrap_or("");
                             if page_url(url) {
@@ -1368,7 +1434,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 (226, 234, 233, 255)
             })
             .with_html({
-                let html = include_str!("bar.html").to_string();
+                let html = include_str!("bar.html").replace("/* desktop-tools */", include_str!("desktop-tools.js"));
                 #[cfg(feature = "desktop-bench")]
                 let html = if benchmark {
                     format!(

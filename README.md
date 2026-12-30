@@ -4,11 +4,13 @@ SearchIt is a Windows browser for everyday browsing and AI agents. Organize tabs
 
 **[Download for Windows x64](https://github.com/creatorkostas/SearchIt/releases/latest/download/SearchIt-Setup.exe)** · [Portable ZIP](https://github.com/creatorkostas/SearchIt/releases/latest/download/SearchIt-Windows-x64.zip) · [Release notes](https://github.com/creatorkostas/SearchIt/releases/latest) · [SHA-256 checksums](https://github.com/creatorkostas/SearchIt/releases/latest/download/SHA256SUMS.txt)
 
-[Website](https://creatorkostas.github.io/SearchIt/) · [Build from source](#build-from-source) · [Connect an agent](#connect-codex-or-claude-code) · [Optional Servo engine](#servo-the-second-engine)
+[Website](https://creatorkostas.github.io/SearchIt/) · [Browser tools](#browser-tools) · [Build from source](#build-from-source) · [Connect an agent](#connect-codex-or-claude-code) · [Servo](#servo-the-second-engine)
 
 ![SearchIt showing a travel guide and an itinerary in split view](docs/assets/split.webp)
 
-SearchIt is written in Rust. The standard build uses the installed Microsoft Edge WebView2 Runtime, which uses Chromium internally. The [SearchIt fork of Servo](https://github.com/creatorkostas/servo) is optional.
+SearchIt is written in Rust. It uses Microsoft Edge WebView2 by default. Both Windows downloads include the experimental [SearchIt fork of Servo](https://github.com/creatorkostas/servo). Switch engines in **Settings → Web engine**.
+
+**In development** · [Nine new browser tools and controls](#browser-tools) are available in this source tree. The published v0.2.0 downloads predate these changes.
 
 ## Features
 
@@ -80,7 +82,6 @@ SearchIt is written in Rust. The standard build uses the installed Microsoft Edg
 - Limits for agents: allowed sites, read-only mode, tab cap, upload and download folders
 - Fast mode without images, media and web fonts
 - Optional agent tab in your own window, with permission for each site, pause and stop
-- Servo as a second web engine you can choose and change, with WebView2 stepping in where it falls short
 - A debug log of speed and errors that stays on this PC, and a switch to turn it off
 - Tasks you record, build step by step or let an agent save, run with one click
 - Task steps for screenshots, saving page text, waiting, repeating, asking you for values and handing over to you
@@ -88,7 +89,7 @@ SearchIt is written in Rust. The standard build uses the installed Microsoft Edg
 
 **Windows**
 
-- Uses the installed WebView2 Runtime, so no browser engine is bundled
+- Uses the installed WebView2 Runtime and offers Servo as a second engine
 - Installer without administrator rights, or a portable ZIP
 - First-start screen for import, theme and default browser
 - Can be set as the default browser
@@ -116,6 +117,8 @@ cd SearchIt
 cargo build --release --locked
 .\target\release\searchit.exe
 ```
+
+This builds the WebView2 version. To use both engines, follow the [Servo build instructions](#servo-the-second-engine) and restart SearchIt.
 
 The setup script downloads the official [uBlock Origin 1.77.4 Chromium archive](https://github.com/gorhill/uBlock/releases/tag/1.77.4), checks its SHA-256 digest, unpacks it next to the debug and release builds, and packs its scriptlets for the built-in blocker. The extension includes its own LICENSE.txt and filter list notices. The packed scriptlets are its code, under the same GPLv3 license. See the [extension source](https://github.com/gorhill/uBlock/tree/1.77.4). The browser can build offline after Cargo dependencies are cached. Node is used for this setup and for tests.
 
@@ -156,6 +159,22 @@ If you turn on the uBlock Origin extension, SearchIt lets the extension initiali
 - **Find in page**, **Print** and **Reader mode** are in the menu. The reader shows only the article, over the page, so nothing you typed is lost. **A−** and **A+** change the text size, which SearchIt remembers. Esc closes it. It finds articles by their running text, so it does not work on every page, and it does not read articles inside embedded frames.
 - **Remove an element** in the menu hides whatever you click on that site from then on. Bring everything back from the icon at the left of the address bar. An embedded frame can only be hidden as a whole.
 - The menu remembers video speed for each site across tabs and restarts. Click the speed value to reset that site to **1×**. A playing video moves to a small window when you switch tabs and returns when you come back. Turn that off under **Settings → Mini player**. It covers videos in the page itself, not in embedded frames.
+
+## Browser tools
+
+In a [build from this source tree](#build-from-source), open **Menu → Browser tools**, or press **Ctrl+K** and type a tool name. The split controls and tab previews work directly in the tab strip and page area.
+
+- **Browser task manager** shows CPU and working memory by process. The first CPU reading takes two seconds. Tabs can share a process. Select a tab to switch to it, put a background tab to sleep or close a tab.
+- **Memory saver** can shorten the normal sleep delay to three minutes at 80% system RAM use and one minute at 90%. It checks up to four additional idle tabs at a time. Adaptive sleep is opt-in. Add sites to **Never sleep automatically** to exempt them from both automatic modes.
+- Use **Session snapshots** to save the current workspace’s tabs, groups, containers and split layout. Restore opens a new workspace and keeps your current tabs open. Snapshots stay on this PC until you delete them. They exclude form entries and sign-in data and are unavailable in private windows.
+- **Website customizations** lets you restore individual hidden elements, add CSS and set per-site zoom, playback speed, ad blocking and sleep preferences. Apply changes to update open pages. Reload to recheck blocked requests.
+- **Blocking dashboard** shows built-in network blocking by page host, request type and destination. Counts are kept in memory per window and running engine. Extension activity and cosmetic hiding are excluded. Use **Refresh** for new counts or **Reset counts** to clear them.
+- **Search open tabs** looks for a phrase in the first million characters of each loaded main page across workspaces. Select a result to switch to the tab. Sleeping tabs stay asleep. For example, search for a hotel name to find the itinerary that mentions it, even when the name is missing from the tab title.
+- **Customize new tab** lets you choose a background or local photo, pin up to eight shortcuts and show a clock, date or reminder. You can also use the gear on a blank tab.
+
+Drag a split divider to resize panes, or focus it and use the arrow keys. Double-click to balance the divider. Use **Swap with next pane** in the split menu or a tab's context menu to rearrange pages. Each workspace remembers its proportions.
+
+Hover over an inactive tab to preview it. SearchIt keeps up to twelve recent thumbnails in memory. Tabs without a captured frame show their title and status. Previews are disabled in private windows and can be turned off in **Settings → Appearance**.
 
 ## Passwords
 
@@ -241,7 +260,6 @@ Servo is still young. In SearchIt it has these limits:
 - Long titles are cut off without "…", and some size-dependent layouts (container queries) are ignored.
 - Servo uses the built-in filter lists even when WebView2 uses the uBlock Origin extension. It blocks network requests and applies hiding rules and scriptlets to the main page. Rules that must run before the first page script or inside individual frames may work differently. The site menu can pause blocking and reload the page.
 - Agents and task playback use WebView2. Servo records native clicks, ordinary form fields and Enter in text inputs. Custom editors and unnamed controls may need manual steps.
-- The ZIP and the installer do not include Servo yet.
 
 ### Debug log
 
@@ -372,6 +390,8 @@ The default snapshot and diff text ceilings are 480 and 95 tokens using o200k_ba
 
 ## Verify
 
+For tests that use Servo, [build the matching helper](#servo-the-second-engine) first. The browser tools test accepts `webview` or `servo` as its last argument. Omit that argument to check both engines.
+
 ```powershell
 cargo test --locked
 cargo clippy --all-targets -- -D warnings
@@ -392,6 +412,9 @@ node tests/window.mjs
 node tests/organize.mjs
 node tests/daily.mjs
 node tests/split.mjs
+node tests/tool-preferences.mjs target/debug/searchit.exe
+node tests/browser-tools.mjs target/debug/searchit.exe webview
+node tests/browser-tools.mjs target/debug/searchit.exe servo
 node tests/engine-sessions.mjs target/debug/searchit.exe
 node tests/servo.mjs target/release/searchit.exe
 node tests/servo-tools.mjs target/debug/searchit.exe

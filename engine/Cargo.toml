@@ -9,6 +9,7 @@ edition = "2024"
 [dependencies]
 # The same version and features as SearchIt, whose compiled lists this reads.
 adblock = { version = "=0.13.10", default-features = false, features = ["css-validation", "embedded-domain-resolver", "full-regex-handling"] }
+base64 = "0.22.1"
 cookie = "0.18"
 dpi = "0.1"
 euclid = "0.22"

@@ -6102,6 +6102,7 @@ name = "searchit-servo"
 version = "0.2.0"
 dependencies = [
  "adblock",
+ "base64 0.22.1",
  "cookie 0.18.3",
  "dpi",
  "euclid",

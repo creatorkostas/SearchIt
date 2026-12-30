@@ -89,6 +89,20 @@ pub fn installed() -> bool {
     program().is_some()
 }
 impl Servo {
+    /// Running container processes, including warm containers without a page.
+    pub fn processes(&self) -> impl Iterator<Item = (u32, &str, Vec<u64>)> + '_ {
+        self.links.iter().map(|(container, link)| {
+            let tabs = self.pages.iter().filter_map(|(&id, page)|
+                (page.container == *container).then_some(id)).collect();
+            (link.process, container.as_str(), tabs)
+        })
+    }
+    /// Ask current programs without retaining this command for future programs.
+    pub fn broadcast(&self, a: Value) {
+        for link in self.links.values() {
+            let _ = link.orders.send(a.clone());
+        }
+    }
     pub fn has(&self, id: u64) -> bool {
         self.pages.contains_key(&id)
     }

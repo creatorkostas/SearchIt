@@ -14,6 +14,8 @@ mod lists;
 mod picture;
 #[path = "../../src/removed.rs"]
 mod removed;
+#[path = "../../src/block_stats.rs"]
+mod block_stats;
 mod sessions;
 mod tools;
 mod vsync;
@@ -232,6 +234,7 @@ impl App {
             .map_or_else(|| page.as_ref().map_or("", Url::as_str), |u| u.as_str());
         let Some(lists) = (*self.lists).as_ref() else {
             if lists::blocked_host(asked.url.as_url().host_str().unwrap_or_default()) {
+                block_stats::record(page.as_ref().map_or(from, Url::as_str), url, kind);
                 cancel(load);
             }
             return;
@@ -244,6 +247,7 @@ impl App {
         if !found.should_block() {
             return;
         }
+        block_stats::record(page.as_ref().map_or(from, Url::as_str), url, kind);
         // A blocked dependency may still need a successful load event.
         if let Some((mime, data)) = found
             .redirect
@@ -371,6 +375,7 @@ impl App {
                 }
                 drop(page.and_then(|p| p.view.take()));
             }
+            "block-stats" => emit(0, json!({"blockStats":block_stats::report(a["reset"] == true),"token":a["token"]})),
             "keys" => *self.keys.borrow_mut() = names("keys"),
             "hidden" => {
                 self.hidden.replace(a["sites"].clone());
@@ -422,6 +427,33 @@ impl App {
                     "forward" if view.can_go_forward() => drop(view.go_forward(1)),
                     "reload" => view.reload(),
                     "stop" => view.evaluate_javascript("window.stop()", |_| {}),
+                    "tab-search" => {
+                        let token = a["token"].clone();
+                        let script = format!("JSON.stringify({}({},{}))", include_str!("../../src/tab-search.js").trim(), a["query"], a["jump"] == true);
+                        view.evaluate_javascript(script, move |r| {
+                            let result = match r {
+                                Ok(JSValue::String(s)) => serde_json::from_str::<Value>(&s).ok(),
+                                _ => None,
+                            };
+                            emit(id, json!({"tabSearch":result,"token":token}));
+                        });
+                    }
+                    "thumbnail" => {
+                        let token = a["token"].clone();
+                        view.take_screenshot(None, move |result| {
+                            use base64::Engine;
+                            use image::ImageEncoder;
+                            let data = result.ok().and_then(|frame| {
+                                if frame.width() == 0 || frame.height() == 0 { return None; }
+                                let small = image::imageops::thumbnail(&frame, 320, (320 * frame.height() / frame.width()).clamp(1, 400));
+                                let mut png = Vec::new();
+                                image::codecs::png::PngEncoder::new(&mut png)
+                                    .write_image(&small, small.width(), small.height(), image::ExtendedColorType::Rgba8).ok()?;
+                                Some(base64::engine::general_purpose::STANDARD.encode(png))
+                            });
+                            emit(id, json!({"thumbnail":data,"token":token}));
+                        });
+                    }
                     "zoom" => view.set_page_zoom(a["factor"].as_f64().unwrap_or(1.) as f32),
                     "find" | "print" | "reader" | "zap" | "rate" | "tools" => page.tool(op, a),
                     "record" => {
