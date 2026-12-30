@@ -280,13 +280,18 @@ function pruneSplits(){
  }
 }
 const unsplit=id=>{panes=panes.filter(p=>p!==id)}
-// Debounce short bursts without letting a continuously changing page title
-// postpone every pending session update indefinitely.
+// Batch changing player titles and counters. A navigation or edit still
+// schedules a prompt save, and closing the window always flushes immediately.
 let saveDeadline
+function saveTitle(){
+ if(privateMode||saveDeadline!==undefined)return
+ saveDeadline=performance.now()+2000
+ timer=setTimeout(flush,2000)
+}
 function save(){
  if(privateMode)return
  const now=performance.now()
- saveDeadline??=now+1000
+ saveDeadline=Math.min(saveDeadline??Infinity,now+1000)
  clearTimeout(timer)
  timer=setTimeout(flush,Math.min(100,saveDeadline-now))
 }
@@ -2096,7 +2101,7 @@ window.receive=([type,i,value,flag,extra,site,servo])=>{
  if(type==='profiles'){profiles=i;panel.querySelector('[data-profiles]')?.replaceWith(importRow());layout();return}
  if(type==='key'){
   if((i==='F'||i==='P')&&!Object.values(state.keys).includes(i)){if(i==='F')find();else print();return}
-  if(i==='F11'){full=!full;send('fullscreen',{on:full});layout();return}
+  if(i==='F11'){full=!full;send('fullscreen',{on:full});layout();scheduleThumbnails(shown());return}
   if(/^(Shift\+)?\+$|^[-0]$/.test(i)){zoom(i==='-'?-1:i==='0'?0:1);return}
   if(/^\d$/.test(i)){const tabs=stripState.order,t=i==='9'?tabs.at(-1):tabs[i-1];if(t)select(t.id);return}
   if(/Tab$/.test(i)){cycle(i==='Tab'?1:-1);return}
@@ -2181,7 +2186,7 @@ window.receive=([type,i,value,flag,extra,site,servo])=>{
   }
   if(value.loading)delete t.sleepRequest
   if(value.crashed){failedPages([i],false);return}
-  if('full' in value){if(t===active()){full=value.full;send('fullscreen',{on:full});layout()}return}
+  if('full' in value){if(t===active()){full=value.full;send('fullscreen',{on:full});layout();scheduleThumbnails(shown())}return}
   if(value.icon){
    const h=host(t.url);if(!h)return
    delete state.icons[h];state.icons[h]='data:image/png;base64,'+btoa(String.fromCharCode(...value.icon))
@@ -2201,7 +2206,13 @@ window.receive=([type,i,value,flag,extra,site,servo])=>{
    return
   }
   const {url,...rest}=value
+  const wasPlaying=t.audio
   Object.assign(t,rest)
+  // WebView2 can report navigation completion after the last layout.
+  if(wasPlaying!==t.audio||value.loading===false){
+   const visible=shown()
+   if(visible.includes(t))scheduleThumbnails(visible)
+  }
   if(url&&/^(https?|file):/i.test(url)&&t.url&&url!==t.url){t.url=url;if(!t.loading)visited(t);save()}
   applyZoom(t)
   updateRow(t);if(t===active())toolbar()
@@ -2226,7 +2237,7 @@ window.receive=([type,i,value,flag,extra,site,servo])=>{
    }
    updateRow(t)
    if(t===peek)$('glance').querySelector('span').textContent=value
-   save()
+   saveTitle()
    return
  }
  if(type==='loaded'){

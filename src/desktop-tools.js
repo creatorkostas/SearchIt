@@ -346,21 +346,24 @@ function customHome(){
 
 // Keep only a handful of recent previews in RAM. Hover never wakes a sleeping tab.
 const previewCache=new Map(),previewCard=$('tabPreview'),previewTimers=new Map()
+const previewBudget=2*1024*1024,previewReuseMs=30000
 let previewTimer,previewToken=0,hoverTab,hoverAnchor
 // Both engines wait for a visible frame to answer a screenshot request.
-// Only sample settled pages, once per visit, and cancel short-lived selections.
+// Avoid GPU readback during playback and reuse a recent frame on quick revisits.
+const canCapture=t=>state.previews&&!privateMode&&!full&&!t.audio&&!t.loading&&
+ t.url&&!t.agent&&!t.crashed&&!t.insecure
 function scheduleThumbnails(visible){
- for(const [t,timer] of previewTimers)if(!visible.includes(t)||!state.previews||t.loading){
+ for(const [t,timer] of previewTimers)if(!visible.includes(t)||!canCapture(t)){
   clearTimeout(timer);previewTimers.delete(t)
  }
  if(!state.previews||privateMode)return
  for(const t of visible){
-  if(!t.url||t.loading||t.agent||t.crashed||t.insecure||previewTimers.has(t)||t.previewToken)continue
+  if(!canCapture(t)||previewTimers.has(t)||t.previewToken)continue
   const cached=previewCache.get(t.id)
-  if(cached?.url===t.url&&cached.used===t.used)continue
+  if(cached?.url===t.url&&(cached.used===t.used||performance.now()-cached.at<previewReuseMs))continue
   const timer=setTimeout(()=>{
    previewTimers.delete(t)
-   if(!state.previews||document.hidden||living.get(t.id)!==t||!shown().includes(t)||t.loading||t.crashed)return
+   if(!canCapture(t)||document.hidden||living.get(t.id)!==t||!shown().includes(t))return
    t.previewToken=++previewToken
    send('thumbnail',{id:t.id,token:previewToken,width:t.viewWidth,height:t.viewHeight})
   },850)
@@ -399,8 +402,15 @@ function gotThumbnail(t,v){
  if(!state.previews||typeof v.thumbnail!=='string'||!v.thumbnail||v.thumbnail.length>900000)return
  const data='data:image/'+(t.servo?'png':'jpeg')+';base64,'+v.thumbnail
  previewCache.delete(t.id)
- if(previewCache.size>=12)previewCache.delete(previewCache.keys().next().value)
- previewCache.set(t.id,{data,url:t.url,used:t.used})
+ // Encoded PNG sizes vary considerably. Bound the total ASCII payload as
+ // well as the entry count, including after clearing history or preferences.
+ let size=data.length
+ for(const entry of previewCache.values())size+=entry.data.length
+ for(const [id,entry] of previewCache){
+  if(previewCache.size<12&&size<=previewBudget)break
+  previewCache.delete(id);size-=entry.data.length
+ }
+ previewCache.set(t.id,{data,url:t.url,used:t.used,at:performance.now()})
  if(hoverTab===t&&!previewCard.hidden&&hoverAnchor?.isConnected){previewCard.querySelector('img')?.remove();showThumb(data);layout()}
 }
 function forgetThumbnail(t){

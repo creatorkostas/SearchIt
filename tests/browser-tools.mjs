@@ -50,6 +50,8 @@ async function exercise(engine){
   await click('Restore')
   await until("active().title==='/second'")
   await js('hide();split()')
+  // Wait for the shell to paint the new divider before dispatching a drag.
+  await js('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))')
   const [x,y]=await js('(()=>{const r=columnBar.getBoundingClientRect();return [r.x+4,r.y+80]})()')
   for(const [type,dx,buttons] of [['mousePressed',0,1],['mouseMoved',50,1],['mouseReleased',50,0]]){
    await app.shell.cdp('Input.dispatchMouseEvent',{type,button:'left',buttons,x:x+dx,y,clickCount:1})
@@ -76,6 +78,24 @@ async function exercise(engine){
   await js(`const previewTarget=tabById(${b});beginHover(previewTarget,tabRows.get(previewTarget))`)
   await until("previewCard.querySelector('img')?.naturalWidth>0")
   await js('cancelHover()')
+  assert.deepEqual(await js(`(()=>{
+   const t=previewTarget
+   const cached=previewCache.get(t.id)
+   cached.at=performance.now();cached.used=-1
+   scheduleThumbnails([t])
+   const reused=!previewTimers.has(t)
+   cached.at=-60000
+   t.audio=true;scheduleThumbnails([t])
+   const quiet=!previewTimers.has(t)
+   t.audio=false;scheduleThumbnails([t])
+   const resumed=previewTimers.has(t)
+   forgetThumbnail(t)
+   previewCache.clear()
+   for(let id=1000;id<1012;id++){
+    gotThumbnail({id,servo:true,url:t.url,previewToken:id},{token:id,thumbnail:'a'.repeat(460000)})
+   }
+   return [reused,quiet,resumed,previewCache.size,previewCache.has(1011),previewCache.has(1000)]
+  })()`),[true,true,true,4,true,false])
   console.log(engine,'background thumbnail passed')
  }finally{await app.stop()}
 }

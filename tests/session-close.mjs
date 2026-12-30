@@ -17,6 +17,17 @@ try{
  await delay(1500)
  assert.equal(saved().checkpoint,1,'session was not saved during continuous updates')
  await js('clearInterval(changes)')
+ // Player title updates share one timer. An ordinary edit must still go
+ // straight through the short debounce instead of waiting for that timer.
+ assert(await js(`(()=>{
+  flush();state.checkpoint=2;saveTitle()
+  const pending=timer
+  for(let i=0;i<20;i++)saveTitle()
+  if(timer!==pending)return false
+  save();return pending!==timer
+ })()`))
+ await delay(500)
+ assert.equal(saved().checkpoint,2,'a title update delayed a normal save')
  const before=saved().tabs.length
  // Hold the debounce timer to make the close-before-save race deterministic.
  await js("fresh();clearTimeout(timer)")

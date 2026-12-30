@@ -96,6 +96,7 @@ try{
  assert.match(hwnd,/^[1-9]\d*$/)
  await js("send('minimize')")
  await until('Servo hidden',()=>visibility.at(-1)==='hidden')
+ await until('WebView2 hidden',()=>web.js('document.hidden'))
  // Restore only the test process's own window.
  execFileSync('powershell',['-NoProfile','-Command',`
   Add-Type 'using System;using System.Runtime.InteropServices;public class RestoreTestWindow{
@@ -104,6 +105,7 @@ try{
   if(![RestoreTestWindow]::IsIconic([IntPtr]${hwnd})){exit 1}
   if(![RestoreTestWindow]::ShowWindowAsync([IntPtr]${hwnd},9)){exit 2}`])
  await until('Servo visible',()=>visibility.at(-1)==='visible')
+ await until('WebView2 visible',()=>web.js('!document.hidden'))
  assert.equal(await js('shown().length'),2)
  await js("chooseEngine('webview')")
  await until('!active().servo&&active().title==="/servo"&&!active().loading')

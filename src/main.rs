@@ -137,6 +137,7 @@ impl Tab {
 struct Browser {
     tabs: HashMap<u64, Tab>,
     bar: Option<WebView>,
+    minimized: bool,
     window: Window,
     proxy: EventLoopProxy<Cmd>,
     root: PathBuf,
@@ -633,6 +634,12 @@ impl Browser {
         if op.starts_with("agent") {
             return desk.ui(self, &a);
         }
+        // A pending preview timer can fire after minimize. Both engines need
+        // a visible frame to finish a capture, so release the request now.
+        if self.minimized && op == "thumbnail" {
+            self.emit(json!(["page", id, {"thumbnail":null,"token":a["token"]}]));
+            return Ok(());
+        }
         if self.servo.has(id) && self.ui_servo(id, op, &a)? {
             return Ok(());
         }
@@ -991,7 +998,7 @@ impl Browser {
                         t.view
                             .set_bounds(bounds(rect[0], rect[1], rect[2], rect[3]))
                             .map_err(|e| e.to_string())?;
-                        if t.geometry.is_none() {
+                        if t.geometry.is_none() && (!self.minimized || desk.owns(i)) {
                             t.view.set_visible(true).map_err(|e| e.to_string())?;
                             native::low_memory(&t.view, false);
                         }
@@ -1476,6 +1483,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut app = Browser {
         tabs: HashMap::new(),
         bar,
+        minimized: false,
         window,
         proxy: proxy.clone(),
         root,
@@ -1530,7 +1538,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let trim = !flag("--no-idle-trim");
     let sleep = agent && trim && flag("--sleep-idle");
     let mut suspended = false;
-    let mut minimized = false;
     let mut close_requested = None;
     events.run(move |event, _, flow| {
         if trim
@@ -1609,8 +1616,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 ..
             } => {
                 let hidden = app.window.is_minimized();
-                if hidden != minimized && app.bar.is_some() {
-                    minimized = hidden;
+                if hidden != app.minimized && app.bar.is_some() {
+                    app.minimized = hidden;
+                    // Keep the logical layout while hidden. WebView2 otherwise
+                    // keeps decoding muted autoplay and running animation frames.
+                    // The desktop automation tab needs to stay interactive.
+                    for (&id, tab) in &app.tabs {
+                        if tab.geometry.is_some() && !desk.owns(id) {
+                            let _ = tab.view.set_visible(!hidden);
+                            native::low_memory(&tab.view, hidden);
+                        }
+                    }
                     app.servo.tell_all("minimized", json!({"op":"minimized","on":hidden}));
                 }
                 // Minimizing reports a sliver. Keep the viewport and any agents intact.
