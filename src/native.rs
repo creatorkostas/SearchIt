@@ -833,22 +833,7 @@ pub fn hide_removed(view: &ICoreWebView2) -> windows_core::Result<()> {
     unsafe { view.Source(&mut raw)? };
     let url = url::Url::parse(&take_pwstr(raw)).ok();
     let host = url.as_ref().and_then(|u| u.host_str()).unwrap_or("");
-    let host = host.strip_prefix("www.").unwrap_or(host);
-    let css: String = HIDDEN.with_borrow(|all| {
-        all[host]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|s| s.as_str())
-            .filter(|s| !s.contains(['{', '}']))
-            .map(|s| format!("{s}{{display:none!important}}"))
-            .collect()
-    });
-    let script = format!(
-        "(h=>{{if(location.hostname.replace(/^www\\./,'')!==h)return;const k=Symbol.for('searchit.hidden');if(!document[k]){{if(!{css})return;document.adoptedStyleSheets.push(document[k]=new CSSStyleSheet())}}document[k].replaceSync({css})}})({})",
-        json!(host),
-        css = json!(css)
-    );
+    let script = HIDDEN.with_borrow(|all| crate::removed::script(host, all));
     quiet(view, &script)
 }
 
@@ -857,8 +842,12 @@ pub fn watch_page(
     view: &WebView,
     id: u64,
     proxy: EventLoopProxy<Event>,
-) -> windows_core::Result<()> {
+) -> windows_core::Result<u32> {
     let core = view.webview();
+    // The controller can no longer answer this query after ProcessFailed.
+    let mut browser = 0;
+    unsafe { core.BrowserProcessId(&mut browser)? };
+    let on_exit = proxy.clone();
     let mut token = 0;
     let send = move |v: Value| {
         let _ = proxy.send_event(Event::Page(id, v));
@@ -937,7 +926,7 @@ pub fn watch_page(
                     args.ProcessFailedKind(&mut kind)?;
                     match kind {
                         COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED => {
-                            tell(json!({"crashed":true,"exited":true}))
+                            let _ = on_exit.send_event(Event::BrowserExited(id, browser));
                         }
                         COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED => {
                             tell(json!({"crashed":true}))
@@ -1016,7 +1005,7 @@ pub fn watch_page(
             )?;
         }
     }
-    Ok(())
+    Ok(browser)
 }
 
 pub fn color_scheme(view: &WebView, dark: Option<bool>) {
@@ -1333,23 +1322,43 @@ pub fn permit(
     }
 }
 
+struct Transfer {
+    tab: u64,
+    browser: u32,
+    op: ICoreWebView2DownloadOperation,
+}
 thread_local! {
-    /// Downloads in progress, with the tab that started each.
-    static TRANSFERS: RefCell<std::collections::HashMap<u64, (u64, ICoreWebView2DownloadOperation)>> = RefCell::default();
+    static TRANSFERS: RefCell<std::collections::HashMap<u64, Transfer>> = RefCell::default();
+    static LAST_TRANSFER: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 /// Whether `tab`, or any tab, is still downloading. Closing its view would stop that.
 pub fn downloading(tab: Option<u64>) -> bool {
-    TRANSFERS.with_borrow(|all| all.values().any(|(t, _)| tab.is_none_or(|tab| tab == *t)))
+    TRANSFERS.with_borrow(|all| tab.map_or(!all.is_empty(), |tab| all.values().any(|t| t.tab == tab)))
+}
+/// Browser failure can prevent the final StateChanged callback, even on a paused transfer.
+pub fn interrupt_downloads(browser: u32) -> Vec<u64> {
+    TRANSFERS.with_borrow_mut(|all| {
+        let mut interrupted = vec![];
+        all.retain(|&id, t| {
+            if t.browser == browser {
+                interrupted.push(id);
+                return false;
+            }
+            true
+        });
+        interrupted
+    })
 }
 pub fn steer_download(id: u64, action: &str) -> windows_core::Result<()> {
     // Copied out first, because these calls report back before they return.
-    let found = TRANSFERS.with_borrow(|all| all.get(&id).map(|(_, op)| op.clone()));
+    let found = TRANSFERS.with_borrow(|all| all.get(&id).map(|t| t.op.clone()));
     let Some(op) = found else { return Ok(()) };
     unsafe {
         match action {
             "pause" => op.Pause(),
             "resume" => op.Resume(),
-            _ => op.Cancel(),
+            "cancel" => op.Cancel(),
+            _ => Ok(()),
         }
     }
 }
@@ -1357,6 +1366,7 @@ pub fn steer_download(id: u64, action: &str) -> windows_core::Result<()> {
 pub fn watch_downloads(
     view: &WebView,
     tab: u64,
+    browser: u32,
     proxy: EventLoopProxy<Event>,
 ) -> windows_core::Result<()> {
     let mut token = 0;
@@ -1366,45 +1376,53 @@ pub fn watch_downloads(
             .add_DownloadStarting(
                 &DownloadStartingEventHandler::create(Box::new(move |_, args| {
                     let Some(args) = args else { return Ok(()) };
-                    args.SetHandled(true)?;
                     let op = args.DownloadOperation()?;
-                    // Unique across launches, because the list is saved.
-                    let mut id = std::time::SystemTime::now()
+                    // A quick download may already have left TRANSFERS in the same millisecond.
+                    let now = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
                         .unwrap_or_default()
                         .as_millis() as u64;
-                    TRANSFERS.with_borrow_mut(|all| {
-                        while all.contains_key(&id) {
-                            id += 1;
-                        }
-                        all.insert(id, (tab, op.clone()));
+                    let id = LAST_TRANSFER.with(|last| {
+                        let id = now.max(last.get() + 1);
+                        last.set(id);
+                        id
                     });
                     let proxy = proxy.clone();
-                    let report = Rc::new(move |op: &ICoreWebView2DownloadOperation| {
-                        let (mut url, mut path) = (PWSTR::null(), PWSTR::null());
+                    let report = Rc::new(move |op: &ICoreWebView2DownloadOperation, progress: bool| {
+                        if !TRANSFERS.with_borrow(|all| all.contains_key(&id)) {
+                            return Ok(());
+                        }
                         let (mut got, mut total) = (0, 0);
-                        let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
-                        let mut paused = BOOL::default();
-                        op.Uri(&mut url)?;
-                        op.ResultFilePath(&mut path)?;
                         op.BytesReceived(&mut got)?;
                         op.TotalBytesToReceive(&mut total)?;
+                        if progress {
+                            let _ = proxy.send_event(Event::Transfer(json!({"id":id,"got":got,"total":total})));
+                            return Ok(());
+                        }
+                        let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
                         op.State(&mut state)?;
-                        op.CanResume(&mut paused)?;
                         // A paused download counts as interrupted but can go on.
                         let state = match state {
                             COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED => "done",
-                            COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED if paused.as_bool() => "paused",
-                            COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED => "failed",
+                            COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED => {
+                                let mut paused = BOOL::default();
+                                op.CanResume(&mut paused)?;
+                                if paused.as_bool() { "paused" } else { "failed" }
+                            }
                             _ => "active",
                         };
+                        let mut raw = PWSTR::null();
+                        op.Uri(&mut raw)?;
+                        let url = take_pwstr(raw);
+                        let mut path = PWSTR::null();
+                        op.ResultFilePath(&mut path)?;
+                        let path = take_pwstr(path);
                         if matches!(state, "done" | "failed") {
                             TRANSFERS.with_borrow_mut(|all| all.remove(&id));
                         }
-                        let _ = proxy.send_event(Event::Transfer(json!({"id":id,"url":take_pwstr(url),"path":take_pwstr(path),"got":got,"total":total,"state":state})));
+                        let _ = proxy.send_event(Event::Transfer(json!({"id":id,"url":url,"path":path,"got":got,"total":total,"state":state})));
                         Ok(())
                     });
-                    report(&op)?;
                     let mut token = 0;
                     let tell = report.clone();
                     let last = std::cell::Cell::new(std::time::Instant::now());
@@ -1414,16 +1432,25 @@ pub fn watch_downloads(
                                 return Ok(());
                             }
                             last.set(std::time::Instant::now());
-                            op.as_ref().map_or(Ok(()), |op| tell(op))
+                            op.as_ref().map_or(Ok(()), |op| tell(op, true))
                         })),
                         &mut token,
                     )?;
+                    let changed = report.clone();
                     op.add_StateChanged(
                         &StateChangedEventHandler::create(Box::new(move |op, _| {
-                            op.as_ref().map_or(Ok(()), |op| report(op))
+                            op.as_ref().map_or(Ok(()), |op| changed(op, false))
                         })),
                         &mut token,
-                    )
+                    )?;
+                    TRANSFERS.with_borrow_mut(|all| {
+                        all.insert(id, Transfer { tab, browser, op: op.clone() });
+                    });
+                    let result = report(&op, false).and_then(|_| args.SetHandled(true));
+                    if result.is_err() {
+                        TRANSFERS.with_borrow_mut(|all| all.remove(&id));
+                    }
+                    result
                 })),
                 &mut token,
             )

@@ -82,7 +82,7 @@ function exercise(){
  const p=tab(),q=tab(),layoutPage=layout
  state.spaces.push('Other')
  for(const t of [p,q])Object.assign(t,{space:'Other',url:old,sleep:true})
- panes=[p.id,q.id]
+ state.splits.Other=[p.id,q.id]
  // Avoid creating native pages for the synthetic split.
  layout=()=>{}
  try{select(p.id);check(!p.sleep&&!q.sleep,'split switched workspaces before waking tabs')
@@ -99,6 +99,16 @@ function exercise(){
   receive(['page',p.id,{icon:icons[1]}])
   home()
   check($('sites').querySelector('img')?.src===state.icons['old.test'],'same-size icon refresh')
+  check(state.splits.Other?.join()===p.id+','+q.id,'inactive split kept its order')
+  pinEverywhere(q)
+  closeTab(q.id)
+  check(!state.splits.Other,'closing a shared pin pruned its inactive split')
+  // With layout stubbed, navigation has started but no renderer has finished yet.
+  open(old);rate(2);open(recent);menu()
+  check(panel.querySelector('.pace')?.textContent==='1×','navigation starts with destination speed')
+  nextRate(1)
+  check(state.speeds['recent.test']===1.25&&state.speeds['old.test']===2,'speed controls used the destination site')
+  shut();keep.url=''
  }finally{layout=layoutPage}
  space('Temp')
  state.folded[foldKey('Test')]=true

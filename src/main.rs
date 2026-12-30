@@ -12,8 +12,10 @@ mod mcp;
 mod native;
 mod passwords;
 mod record;
+mod removed;
 mod secure;
 mod servo;
+mod sessions;
 mod tasks;
 mod unlock;
 mod update;
@@ -90,6 +92,7 @@ fn safe_name(s: &str) -> bool {
 }
 struct Tab {
     id: u64,
+    browser_process: u32,
     view: Rc<WebView>,
     log: native::Log,
     frames: native::Frames,
@@ -151,6 +154,7 @@ struct Browser {
     parked: Vec<Tab>,
     recording: Option<record::Recording>,
     servo: servo::Servo,
+    handoffs: sessions::Handoffs,
     /// Whether every filter list blocks, or only the basic ones.
     full: bool,
     /// The page folder being opened ahead of time, until the first real page takes over.
@@ -341,10 +345,11 @@ impl Browser {
         let busy = native::Busy::default();
         let attempt = Rc::new(secure::Attempt::default());
         let frames = native::watch_frames(&view).map_err(|e| e.to_string())?;
+        let mut browser_process = 0;
         if !agent {
             native::keys(&view, self.proxy.clone()).map_err(|e| e.to_string())?;
-            native::watch_page(&view, id, self.proxy.clone()).map_err(|e| e.to_string())?;
-            native::watch_downloads(&view, id, self.proxy.clone()).map_err(|e| e.to_string())?;
+            browser_process = native::watch_page(&view, id, self.proxy.clone()).map_err(|e| e.to_string())?;
+            native::watch_downloads(&view, id, browser_process, self.proxy.clone()).map_err(|e| e.to_string())?;
             secure::watch(&view, id, attempt.clone(), self.proxy.clone())
                 .map_err(|e| e.to_string())?;
             native::protect(&view, self.smartscreen, self.passwords && !self.private)
@@ -377,6 +382,7 @@ impl Browser {
             id,
             Tab {
                 id,
+                browser_process,
                 view,
                 log,
                 frames,
@@ -424,6 +430,11 @@ impl Browser {
         let missed = step["missed"].clone();
         let steps = if missed.is_null() { r.add(step) } else { 0 };
         self.emit(json!(["record", {"steps":steps,"secret":secret,"missed":missed}]));
+    }
+    fn stop_recording(&mut self) {
+        if let Some(recording) = self.recording.take() {
+            self.servo.tell(recording.tab, json!({"op":"record","on":false}));
+        }
     }
     /// Copies a saved password once Windows confirmed the user. The interface never sees it.
     fn copy_password(&self, a: &Value, sure: bool) -> Result<(), String> {
@@ -504,13 +515,16 @@ impl Browser {
     fn ui_servo(&mut self, id: u64, op: &str, a: &Value) -> Result<bool, String> {
         match op {
             "open" if !web_url(a["url"].as_str().unwrap_or("")) => {}
-            "open" | "back" | "forward" | "reload" | "stop" | "zoom" | "sleep" => {
-                self.servo.tell(id, a.clone())
+            "open" | "back" | "forward" | "reload" | "stop" | "zoom" | "sleep" | "resume"
+            | "find" | "print" | "reader" | "zap" | "rate" | "pip" | "mini" | "tools" | "mute" | "prompt" => {
+                self.servo.tell(id, a.clone());
+                match op {
+                    "open" => self.recorded(id, json!({"action":"open","url":a["url"]})),
+                    "back" | "forward" | "reload" => self.recorded(id, json!({"action":op})),
+                    _ => {}
+                }
             }
             "page" => self.servo.tell(id, json!({"op":"focus"})),
-            "find" | "print" | "reader" | "zap" | "rate" | "pip" | "tools" | "mute" | "ubo" => {
-                self.emit(json!(["page", id, {"needs":"This"}]))
-            }
             // These settings and data belong to WebView2, so a hidden page of it has to help.
             "clear" | "sites" | "permit" => {
                 if !self.tabs.contains_key(&id) {
@@ -531,6 +545,11 @@ impl Browser {
         if !self.servo.current(run, container) {
             return;
         }
+        // Consume even late replies here. Never forward cookies to the shell or log.
+        if v.get("handoff").is_some() {
+            self.session_reply(container, v);
+            return;
+        }
         if !v["log"].is_null() {
             let mut entry = v["log"].take();
             for kind in ["speed", "video"] {
@@ -543,30 +562,37 @@ impl Browser {
         }
         if v["gone"] == true {
             debug::write(json!({"servo_ended":v["code"]}));
-            // Only a page the user was looking at can be blamed.
-            for (id, shown) in self.servo.gone(container) {
-                self.emit(json!(["page", id, {"broken":"crash","done":shown}]));
+            let lost = self.servo.gone(container);
+            if !lost.is_empty() {
+                self.emit(json!(["servo-exited", lost]));
             }
             return;
         }
         let id = v["id"].as_u64().unwrap_or(0);
-        if !self.servo.has(id) {
+        if self.servo.container(id) != Some(container) {
             return;
         }
         if let Some(o) = v.as_object_mut() {
             o.remove("id");
         }
-        if !v["key"].is_null() {
+        if let Some(step) = v.get_mut("recordStep") {
+            self.recorded(id, step.take());
+        } else if !v["key"].is_null() {
             self.emit(json!(["key", v["key"]]));
         } else if !v["title"].is_null() {
             self.emit(json!(["title", id, v["title"]]));
         } else if !v["popup"].is_null() {
             let url = v["popup"].as_str().unwrap_or("");
             if web_url(url) && !block::popup(url, v["opener"].as_str().unwrap_or("")) {
-                self.emit(json!(["popup", id, url]));
+                if self.recording.as_ref().is_some_and(|r| r.tab == id) {
+                    self.servo.tell(id, json!({"op":"open","url":url}));
+                    self.recorded(id, json!({"action":"open","url":url}));
+                } else {
+                    self.emit(json!(["popup", id, url]));
+                }
             }
         } else if !v["idle"].is_null() {
-            self.emit(json!(["idle", id]));
+            self.emit(json!(["idle", id, v["idle"]]));
         } else if !v["loaded"].is_null() {
             self.emit(json!(["page", id, {"loading":false}]));
             self.emit(json!(["loaded", id, v["loaded"]]));
@@ -582,7 +608,7 @@ impl Browser {
             .map_err(|e| e.to_string())
     }
 
-    fn ui(&mut self, s: &str) -> Result<(), String> {
+    fn ui(&mut self, s: &str, desk: &mut window::Desk) -> Result<(), String> {
         // The shell already serialized this potentially large snapshot. Validate
         // the complete payload without allocating a second tree of tabs/icons.
         // Other envelope shapes still use the ordinary command parser below.
@@ -597,7 +623,9 @@ impl Browser {
         let a: Value = serde_json::from_str(s).map_err(|e| e.to_string())?;
         let id = a["id"].as_u64().unwrap_or(0);
         let op = a["op"].as_str().unwrap_or("");
-        let path = self.root.join("session.json");
+        if op.starts_with("agent") {
+            return desk.ui(self, &a);
+        }
         if self.servo.has(id) && self.ui_servo(id, op, &a)? {
             return Ok(());
         }
@@ -607,16 +635,22 @@ impl Browser {
             }
             let name = a["container"].as_str().filter(|s| safe_name(s));
             let name = name.ok_or("Invalid container")?;
+            if a["cookies"] == true {
+                self.handoffs.clear(name);
+            }
             let (folder, flags) = self.servo_start(name);
             self.servo.erase(name, &a, &folder, flags, &self.proxy)?;
         }
         match op {
+            "handoff" => self.start_handoff(id, &a),
+            "cancel-handoff" => self.handoffs.cancel(id),
             "ready" => {
                 let saved = if self.private {
                     None
                 } else if cfg!(debug_assertions) && std::env::args().any(|a| a == "--test-ui") {
                     Some(json!({}))
                 } else {
+                    let path = self.root.join("session.json");
                     let state = fs::read(&path)
                         .ok()
                         .map(|b| serde_json::from_slice::<Value>(&b).ok());
@@ -640,6 +674,7 @@ impl Browser {
                 }
             }
             "hidden" => {
+                self.servo.tell_all("hidden", a.clone());
                 native::set_hidden(a["sites"].clone());
                 for t in self.tabs.values() {
                     let _ = native::hide_removed(&wry::WebViewExtWindows::webview(&*t.view));
@@ -668,8 +703,14 @@ impl Browser {
             "debug-file" => native::reveal(&debug::file(&self.root).to_string_lossy())?,
             "insecure" => secure::allow(a["host"].as_str().unwrap_or("")),
             "record" => {
-                self.recording = None;
+                self.stop_recording();
                 if a["on"] == true {
+                    if self.servo.has(id) {
+                        let url = a["url"].as_str().filter(|s| web_url(s)).ok_or("Open a web page first")?;
+                        self.recording = Some(record::Recording::servo(id, url));
+                        self.servo.tell(id, json!({"op":"record","on":true}));
+                        return Ok(());
+                    }
                     let t = self.tabs.get(&id).ok_or("Open a web page first")?;
                     let view = t.view.clone();
                     self.recording =
@@ -684,7 +725,7 @@ impl Browser {
             "record-save" => {
                 let made = self.recording.as_ref().ok_or("Nothing was recorded")?;
                 made.save(a["name"].as_str().unwrap_or(""))?;
-                self.recording = None;
+                self.stop_recording();
                 self.emit(json!(["recorded", a["name"]]));
             }
             "keys" => {
@@ -877,7 +918,7 @@ impl Browser {
                 for r in visible {
                     let i = r["id"].as_u64().ok_or("Missing id")?;
                     if r["servo"] == true {
-                        if self.tabs.get(&i).is_some_and(|t| t.prepared) {
+                        if self.tabs.get(&i).is_some_and(|t| t.prepared) && !self.handoffs.pending(i) {
                             self.tabs.remove(&i);
                         }
                         self.place_servo(i, r)?;
@@ -926,8 +967,11 @@ impl Browser {
                 }
             }
             "drop" => {
+                self.handoffs.cancel(id);
+                let keep = a["keepWeb"] == true && self.servo.has(id)
+                    && self.tabs.get(&id).is_some_and(|t| t.prepared);
                 self.servo.close(id);
-                if let Some(t) = self.tabs.remove(&id)
+                if !keep && let Some(t) = self.tabs.remove(&id)
                     && native::downloading(Some(id))
                 {
                     let _ = t.view.set_visible(false);
@@ -996,17 +1040,22 @@ impl Browser {
                         // A page that cannot answer, or holds typed text, stays awake.
                         "sleep" => {
                             let proxy = self.proxy.clone();
-                            let script = "!!window.__searchitTyped?.()";
+                            let token = a["token"].clone();
+                            let script = format!("{}({},false)", include_str!("sleep.js").trim(), a["url"]);
                             native::run_all(
                                 &t.view,
                                 &t.frames,
-                                |_| script.into(),
+                                |slot| if slot == 0 { script.clone() } else { "!!window.__searchitTyped?.()".into() },
                                 move |all| {
-                                    if all[0].1 == false && all.iter().all(|(_, v)| *v != true) {
-                                        let _ = proxy.send_event(Cmd::Idle(id));
-                                    }
+                                    let safe = all.iter().skip(1).all(|(_, v)| *v == false);
+                                    let position = safe.then_some(&all[0].1);
+                                    let _ = proxy.send_event(Cmd::Idle(id, json!({"token":token,"position":position})));
                                 },
                             )?;
+                        }
+                        "resume" => {
+                            let script = format!("{}({a})", include_str!("resume.js").trim());
+                            t.view.evaluate_script(&script).map_err(|e| e.to_string())?;
                         }
                         "zap" => {
                             let _ = t.view.focus();
@@ -1025,8 +1074,10 @@ impl Browser {
                         "rate" => {
                             let rate = a["rate"].as_f64().unwrap_or(1.).clamp(0.25, 4.);
                             let script = format!("{}({rate})", include_str!("video.js").trim_end());
+                            let silent = a["silent"] == true;
                             let proxy = self.proxy.clone();
                             native::run_all(&t.view, &t.frames, |_| script.clone(), move |all| {
+                                if silent { return; }
                                 let found: u64 = all.iter().filter_map(|(_, n)| n.as_u64()).sum();
                                 let _ = proxy.send_event(Cmd::Page(id, json!({"rate":rate,"videos":found})));
                             })?;
@@ -1375,6 +1426,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         parked: vec![],
         recording: None,
         servo,
+        handoffs: sessions::Handoffs::default(),
         full: true,
         warm,
     };
@@ -1413,6 +1465,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let sleep = agent && trim && flag("--sleep-idle");
     let mut suspended = false;
     let mut minimized = false;
+    let mut close_requested = None;
     events.run(move |event, _, flow| {
         if trim
             && matches!(
@@ -1466,11 +1519,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         *flow = wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil);
         match event {
-            // The interface asks before a close would stop a download.
+            // Windows close (including Alt+F4) must flush pending changes just
+            // like the toolbar button, and ask before interrupting downloads.
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
-            } if app.bar.is_some() && native::downloading(None) => app.emit(json!(["close"])),
+            } if app.bar.is_some() && app.window.is_visible() => {
+                // A second close can still exit if the shell stopped responding.
+                let first = close_requested.get_or_insert_with(Instant::now);
+                if first.elapsed() >= Duration::from_secs(3) && !native::downloading(None) {
+                    *flow = ControlFlow::Exit;
+                } else {
+                    app.emit(json!(["close"]));
+                }
+            }
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
@@ -1518,6 +1580,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 Cmd::Bar(s) => {
+                    close_requested = None;
                     #[cfg(feature = "desktop-bench")]
                     if benchmark {
                         let m: Value = serde_json::from_str(&s).unwrap_or_default();
@@ -1547,13 +1610,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             return;
                         }
                     }
-                    let m: Value = serde_json::from_str(&s).unwrap_or_default();
-                    let done = if m["op"].as_str().is_some_and(|s| s.starts_with("agent")) {
-                        desk.ui(&mut app, &m)
-                    } else {
-                        app.ui(&s)
-                    };
-                    if let Err(e) = done {
+                    if let Err(e) = app.ui(&s, &mut desk) {
                         app.emit(json!(["error", e]));
                     }
                 }
@@ -1710,23 +1767,49 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Cmd::Window(a, tx) => desk.call(&mut app, a, tx),
                 Cmd::AgentGone => desk.gone(&mut app),
                 Cmd::Task(v) => app.emit(json!(["task", v])),
-                Cmd::Idle(i) => app.emit(json!(["idle", i])),
+                Cmd::Idle(i, result) => app.emit(json!(["idle", i, result])),
                 Cmd::Servo(run, container, v) => app.served(run, &container, v),
+                Cmd::Handoff(id, token, result) => app.web_session_reply(id, token, result),
+                Cmd::BrowserExited(id, browser) => {
+                    // Each WebView in the failed process can report its exit. Remove
+                    // that process's tabs once, leaving the other containers alone.
+                    if app.tabs.get(&id).is_none_or(|t| t.browser_process != browser)
+                        && !app.parked.iter().any(|t| t.id == id && t.browser_process == browser)
+                    {
+                        return;
+                    }
+                    for transfer in native::interrupt_downloads(browser) {
+                        app.emit(json!(["transfer", {"id":transfer,"state":"failed"}]));
+                    }
+                    app.parked.retain(|t| t.browser_process != browser);
+                    let mut lost = vec![];
+                    app.tabs.retain(|&id, tab| {
+                        if tab.browser_process != browser {
+                            return true;
+                        }
+                        lost.push(id);
+                        false
+                    });
+                    if !lost.is_empty() {
+                        app.emit(json!(["web-exited", lost]));
+                    }
+                }
                 Cmd::Page(i, v) => {
                     // It only helped to clear the data of a page Servo shows.
-                    if !v["cleared"].is_null() && app.servo.has(i) {
-                        app.tabs.remove(&i);
-                    }
-                    if v["exited"] == true {
-                        app.tabs.clear();
-                    }
-                    if app.tabs.get(&i).is_none_or(|t| t.booting.is_none()) {
+                    if !v["cleared"].is_null() {
+                        if app.servo.has(i) {
+                            app.tabs.remove(&i);
+                        }
+                        app.emit(json!(["page", i, v]));
+                    } else if app.tabs.get(&i).is_some_and(|t| !t.prepared && t.booting.is_none()) {
                         app.emit(json!(["page", i, v]));
                     }
                 }
                 Cmd::Update(v) => app.emit(json!(["update", v])),
                 Cmd::Transfer(v) => {
-                    app.parked.retain(|t| native::downloading(Some(t.id)));
+                    if matches!(v["state"].as_str(), Some("done" | "failed")) {
+                        app.parked.retain(|t| native::downloading(Some(t.id)));
+                    }
                     app.emit(json!(["transfer", v]));
                 }
                 Cmd::Sites(v) => app.emit(json!(["sites", v])),

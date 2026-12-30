@@ -11,6 +11,11 @@ mod keyutils;
 #[path = "../../src/lists.rs"]
 #[allow(dead_code)]
 mod lists;
+mod picture;
+#[path = "../../src/removed.rs"]
+mod removed;
+mod sessions;
+mod tools;
 mod vsync;
 /// SearchIt refreshes the lists. This program only reads them.
 mod update {
@@ -76,6 +81,8 @@ const WARM: &str =
 
 enum Event {
     Wake,
+    Media(u64),
+    Picture(u64),
     /// The screen shows a new frame, so the next one may be painted.
     Frame,
     Command(Value),
@@ -133,12 +140,15 @@ struct App {
     next_measure: Cell<Option<Instant>>,
     ticks: Cell<u32>,
     pages: RefCell<HashMap<u64, Rc<Page>>>,
+    sessions: RefCell<sessions::Imported>,
     /// New windows a page asked for, until their address is known. SearchIt opens them as tabs.
     popups: RefCell<Vec<(u64, WebView)>>,
     /// Menus and questions of pages. They wait until Servo is done with its own work.
     controls: RefCell<Vec<(u64, EmbedderControl)>>,
     keys: RefCell<HashSet<String>>,
     paused: RefCell<HashSet<String>>,
+    hidden: RefCell<Value>,
+    picture: RefCell<Option<picture::Player>>,
     dark: Cell<bool>,
 }
 /// The window all pages of this program share. Each graphics context takes over 100 MB.
@@ -179,6 +189,12 @@ struct Page {
     /// Taken when the page closes. The view holds this page too, so neither would ever be freed.
     view: RefCell<Option<WebView>>,
     load: Cell<u32>,
+    tools: tools::Tools,
+    prompt: RefCell<Option<PromptDialog>>,
+    recorder: RefCell<Option<InteractionRecorder>>,
+    media: OnceCell<std::sync::Arc<servo_media_mediafoundation::TabMedia>>,
+    muted: Cell<bool>,
+    audio: Cell<bool>,
     // The same exceptions apply to every batch of new elements at this URL.
     exceptions: RefCell<Option<(Url, HashSet<String>)>>,
     /// Whether this page already asked for WebView2 because of its media.
@@ -303,6 +319,15 @@ impl App {
             list.filter_map(|s| s.as_str().map(String::from)).collect()
         };
         match a["op"].as_str().unwrap_or("") {
+            "handoff" => {
+                let result = self.servo.get().and_then(|servo| {
+                    let current = self.pages.borrow().get(&id).and_then(|p| p.view().url());
+                    self.sessions
+                        .borrow_mut()
+                        .exchange(servo.site_data_manager(), a, current)
+                });
+                emit(id, json!({"handoff":a["token"],"result":result}));
+            }
             "layout" => return self.layout(events, a),
             "minimized" => {
                 // Windows keeps the child HWND visible when its parent is
@@ -328,8 +353,13 @@ impl App {
                 return self.warm(&canvas);
             }
             "drop" => {
+                self.close_picture(id);
                 self.checks.borrow_mut().retain(|check| check.1 != id);
                 let page = self.pages.borrow_mut().remove(&id);
+                if let Some(page) = &page {
+                    page.recorder.take();
+                    page.prompt.take();
+                }
                 self.popups.borrow_mut().retain(|p| p.0 != id);
                 if let Some(canvas) = &*self.canvas.borrow() {
                     canvas.shown.borrow_mut().retain(|(p, _)| p.id != id);
@@ -342,6 +372,12 @@ impl App {
                 drop(page.and_then(|p| p.view.take()));
             }
             "keys" => *self.keys.borrow_mut() = names("keys"),
+            "hidden" => {
+                self.hidden.replace(a["sites"].clone());
+                for page in self.pages.borrow().values() {
+                    page.hide_removed(&page.view(), true);
+                }
+            }
             "pause" => *self.paused.borrow_mut() = names("sites"),
             "debug" => {
                 let on = a["on"] == true;
@@ -370,6 +406,7 @@ impl App {
                     let sites = sites.iter().map(String::as_str).collect::<Vec<_>>();
                     data.clear_site_data(&sites, kinds);
                     data.clear_cookies(None);
+                    self.sessions.borrow_mut().clear();
                 }
             }
             op => {
@@ -386,18 +423,56 @@ impl App {
                     "reload" => view.reload(),
                     "stop" => view.evaluate_javascript("window.stop()", |_| {}),
                     "zoom" => view.set_page_zoom(a["factor"].as_f64().unwrap_or(1.) as f32),
+                    "find" | "print" | "reader" | "zap" | "rate" | "tools" => page.tool(op, a),
+                    "record" => {
+                        page.recorder.take();
+                        if a["on"] == true {
+                            let recorder = InteractionRecorder::start(view.id(), move |step| {
+                                emit(id, json!({"recordStep":step}));
+                            });
+                            page.recorder.replace(Some(recorder));
+                        }
+                    }
+                    "prompt" => {
+                        if let Some(mut dialog) = page.prompt.take() {
+                            if let Some(answer) = a["answer"].as_str() {
+                                dialog.set_current_value(answer);
+                                dialog.confirm();
+                            } else {
+                                dialog.dismiss();
+                            }
+                        }
+                    }
+                    "mute" => {
+                        let on = !page.muted.get();
+                        page.muted.set(on);
+                        page.media.get().unwrap().mute(on);
+                        emit(id, json!({"muted":on}));
+                    }
+                    "pip" | "mini" => self.picture(events, &page, op == "mini", a["on"] == true),
                     "focus" => {
                         page.canvas.activate(&page);
                         dialogs::focus(&page.canvas.window);
                     }
                     // A page that holds typed text, perhaps in a frame, stays awake.
-                    "sleep" => view.evaluate_javascript(
-                        "!!window.__searchitTyped?.()||document.activeElement?.tagName==='IFRAME'",
-                        move |r| {
-                            if matches!(r, Ok(JSValue::Boolean(false))) {
-                                emit(id, json!({"idle":true}));
-                            }
-                        },
+                    "sleep" => {
+                        let token = a["token"].clone();
+                        let script = format!(
+                            "JSON.stringify({}({},true))",
+                            include_str!("../../src/sleep.js").trim(),
+                            a["url"]
+                        );
+                        view.evaluate_javascript(script, move |r| {
+                            let position = match r {
+                                Ok(JSValue::String(s)) => serde_json::from_str::<Value>(&s).ok(),
+                                _ => None,
+                            };
+                            emit(id, json!({"idle":{"token":token,"position":position}}));
+                        });
+                    }
+                    "resume" => view.evaluate_javascript(
+                        format!("{}({a})", include_str!("../../src/resume.js").trim()),
+                        |_| {},
                     ),
                     _ => {}
                 }
@@ -497,13 +572,23 @@ impl App {
             canvas: canvas.clone(),
             view: RefCell::default(),
             load: Cell::new(0),
+            tools: Default::default(),
+            prompt: Default::default(),
+            recorder: Default::default(),
+            media: Default::default(),
+            muted: Cell::new(false),
+            audio: Cell::new(false),
             exceptions: RefCell::default(),
             gave_up: Cell::new(false),
             seen_blank: Cell::new(false),
             said: Cell::new(0),
         });
         let scripts = UserContentManager::new(servo);
-        for script in [include_str!("../../src/typed.js"), include_str!("play.js")] {
+        for script in [
+            include_str!("../../src/privacy.js"),
+            include_str!("../../src/typed.js"),
+            include_str!("play.js"),
+        ] {
             scripts.add_script(Rc::new(UserScript::new(script.to_owned(), None)));
         }
         if self.debug.get() {
@@ -520,6 +605,12 @@ impl App {
             .delegate(page.clone())
             .build();
         view.notify_theme_change(self.theme());
+        let proxy = self.proxy.clone();
+        page.media.get_or_init(|| {
+            servo_media_mediafoundation::TabMedia::new(view.id(), move || {
+                let _ = proxy.send_event(Event::Media(id));
+            })
+        });
         *page.view.borrow_mut() = Some(view);
         self.schedule_check(&page, Duration::from_secs(12), true);
         self.pages.borrow_mut().insert(id, page.clone());
@@ -790,7 +881,7 @@ impl Canvas {
                 let mut key = keyutils::keyboard_event_from_winit(&event, held);
                 if let PhysicalKey::Code(code) = event.physical_key {
                     if let Some(name) = self.shortcut(code) {
-                        if app.keys.borrow().contains(&name) {
+                        if matches!(name.as_str(), "F" | "P") || app.keys.borrow().contains(&name) {
                             if down {
                                 emit(id, json!({"key":name}));
                             }
@@ -987,12 +1078,20 @@ impl WebViewDelegate for Page {
     fn notify_page_title_changed(&self, _: WebView, title: Option<String>) {
         emit(self.id, json!({"title":title.unwrap_or_default()}));
     }
+    fn notify_traversal_complete(&self, view: WebView, _: TraversalId) {
+        // A restored document can still have a sheet the user undid while away.
+        self.hide_removed(&view, true);
+    }
     fn notify_load_status_changed(&self, view: WebView, status: LoadStatus) {
         let Some(app) = self.app.upgrade() else {
             return;
         };
         match status {
             LoadStatus::Started => {
+                self.tools.reset();
+                self.media.get().unwrap().speed(None);
+                self.prompt.take();
+                app.close_picture(self.id);
                 self.load.set(self.load.get() + 1);
                 self.said.set(0);
                 self.gave_up.set(false);
@@ -1000,8 +1099,12 @@ impl WebViewDelegate for Page {
                 emit(self.id, json!({"loading":true}));
                 app.schedule_check(self, Duration::from_secs(12), true);
             }
-            LoadStatus::HeadParsed => self.cosmetics(&view, None),
+            LoadStatus::HeadParsed => {
+                self.hide_removed(&view, false);
+                self.cosmetics(&view, None);
+            }
             LoadStatus::Complete | LoadStatus::Stopped => {
+                self.hide_removed(&view, false);
                 self.ensure_cosmetics(&view);
                 let url = view.url().map(String::from).unwrap_or_default();
                 emit(self.id, json!({"loaded":url}));
@@ -1040,6 +1143,9 @@ impl WebViewDelegate for Page {
         emit(self.id, json!({"full":full}));
     }
     fn show_console_message(&self, view: WebView, _: ConsoleLogLevel, text: String) {
+        if self.tool_message(&view, &text) {
+            return;
+        }
         if let Some(names) = text.strip_prefix("searchit:hide ") {
             if names.len() <= 128 * 1024 {
                 self.cosmetics(&view, Some(names));
@@ -1178,6 +1284,20 @@ impl ApplicationHandler<Event> for Shell {
     }
     fn user_event(&mut self, events: &ActiveEventLoop, event: Event) {
         match event {
+            Event::Picture(id) => {
+                if let Some(p) = self.app.picture.borrow().as_ref().filter(|p| p.id == id) {
+                    p.redraw();
+                }
+            }
+            Event::Media(id) => {
+                if let Some(page) = self.app.pages.borrow().get(&id) {
+                    let audio = page.media.get().unwrap().audible();
+                    if page.audio.replace(audio) != audio {
+                        emit(id, json!({"audio":audio}));
+                    }
+                    self.app.picture.borrow_mut().take_if(|p| p.id == id && !p.source.active());
+                }
+            }
             Event::Wake => {
                 // Messages arriving during the spin must schedule another pass.
                 WAKE_PENDING.swap(false, Ordering::AcqRel);
@@ -1187,11 +1307,13 @@ impl ApplicationHandler<Event> for Shell {
                 let controls = self.app.controls.take();
                 for (id, control) in controls {
                     let page = self.app.pages.borrow().get(&id).cloned();
-                    if let Some(page) = page
-                        && let Some(what) =
-                            dialogs::show(&page.canvas.window, page.corner(), control)
-                    {
-                        emit(id, json!({"needs":what}));
+                    if let Some(page) = page {
+                        if let EmbedderControl::SimpleDialog(SimpleDialog::Prompt(dialog)) = control {
+                            emit(id, json!({"prompt":dialog.message(),"default":dialog.current_value()}));
+                            page.prompt.replace(Some(dialog));
+                        } else {
+                            dialogs::show(&page.canvas.window, page.corner(), control);
+                        }
                     }
                 }
             }
@@ -1253,6 +1375,9 @@ impl ApplicationHandler<Event> for Shell {
         events.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
     fn window_event(&mut self, _: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if self.picture_event(id, &event) {
+            return;
+        }
         let canvas = self.app.canvas.borrow().clone();
         if let Some(canvas) = canvas.filter(|canvas| canvas.window.id() == id) {
             canvas.event(&self.app, event);
@@ -1343,10 +1468,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         next_measure: Cell::default(),
         ticks: Cell::default(),
         pages: RefCell::default(),
+        sessions: RefCell::default(),
         popups: RefCell::default(),
         controls: RefCell::default(),
         keys: RefCell::default(),
         paused: RefCell::default(),
+        hidden: Default::default(),
+        picture: Default::default(),
         dark: Cell::new(false),
     });
     let mut shell = Shell {
@@ -1359,5 +1487,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         page.view.take();
     }
     app.popups.take();
+    if let Some(servo) = app.servo.get() {
+        app.sessions.borrow_mut().forget(servo.site_data_manager());
+    }
     Ok(())
 }

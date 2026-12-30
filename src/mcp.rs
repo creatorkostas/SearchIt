@@ -23,14 +23,16 @@ pub enum Event {
     Popup(u64, String),
     Download(u64, String),
     Page(u64, Value),
+    BrowserExited(u64, u32),
     Dialog(u64, Value),
-    Idle(u64),
+    Idle(u64, Value),
     /// A request from an agent that works in the desktop window.
     Window(Value, Reply),
     AgentGone,
     Task(Value),
     /// What a Servo program says: its number, its container and the message.
     Servo(u64, String, Value),
+    Handoff(u64, u64, Option<Value>),
     /// The encrypted address to open instead of the one asked for.
     Encrypt(u64, String, String),
     /// No encrypted connection. The flag says whether an error page took the place of the last page.

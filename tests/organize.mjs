@@ -32,7 +32,9 @@ try{
  await j(`document.querySelector('.group button').click();state.layout='horizontal';render()`);ok('groups along the top',await j(`$('strip').children.length===4`));await j(`state.layout='vertical';render()`)
  // Archive: only sleeping tabs that are old and not pinned
  await j(`for(const t of local())if(t!==active())t.used=Date.now()-8*864e5;archiveUnused()`);ok('loaded tabs stay',await j(`local().length===3`))
- await j(`for(const t of local())if(t!==active())hibernate(t);local().find(t=>t.title==='/two').pin=true;archiveUnused()`)
+ await j(`for(const t of local())if(t!==active())hibernate(t);local().find(t=>t.title==='/two').pin=true`)
+ await until('sleep checks completed',`local().every(t=>t===active()||t.sleep)`)
+ await j('archiveUnused()')
  ok('old tab archived',await j(`local().length===2&&state.archive.length===1&&state.archive[0][0]==='/three'`))
  await j(`library('archive')`);await j(`panel.querySelector('.entry button').click()`);await until('comes back in its group',`active().title==='/three'&&active().group==='Trip'&&!state.archive.length`)
  // Removing an element, also where the page forbids inline styles, and again after a reload

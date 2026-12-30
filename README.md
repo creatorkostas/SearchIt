@@ -18,9 +18,10 @@ SearchIt is written in Rust. The standard build uses the installed Microsoft Edg
 - Workspaces with their own colour
 - Pinned tabs, also in every workspace, tab groups, drag to reorder, reopen closed tabs
 - Container tabs with separate sign-ins
-- Split view for up to four pages
+- Split view for up to four pages, saved per workspace
 - Glance, a quick preview over the current page
-- Tab sleeping to save memory
+- Sleeping tabs that remember scroll and media positions
+- Copy clean links without common tracking parameters
 - Automatic archive for tabs you have not opened for a while
 - Private windows and full screen
 - Tabs return after a restart, and a crashed page can be reloaded without losing the others
@@ -43,7 +44,7 @@ SearchIt is written in Rust. The standard build uses the installed Microsoft Edg
 - Remove an element from a site for good, with undo
 - Print (**Ctrl+P**)
 - Zoom remembered for each site
-- Video speed, picture in picture and a mini player when you switch tabs
+- Video speed remembered per site, picture in picture and a mini player when you switch tabs
 - Light, dark or system theme
 - Developer tools
 
@@ -97,7 +98,7 @@ The sections below explain how these work and where their limits are.
 
 ## Run
 
-Both Windows x64 downloads use the Microsoft Edge WebView2 Runtime. The files are unsigned, so Windows may show a SmartScreen warning.
+Both Windows x64 downloads use the Microsoft Edge WebView2 Runtime and include [Servo as an experimental second engine](#servo-the-second-engine). WebView2 is the default. The files are unsigned, so Windows may show a SmartScreen warning.
 
 - **[Windows installer](https://github.com/creatorkostas/SearchIt/releases/latest/download/SearchIt-Setup.exe)** — Run `SearchIt-Setup.exe` to install for your account without administrator rights. Open SearchIt from the Start menu.
 - **[Portable ZIP](https://github.com/creatorkostas/SearchIt/releases/latest/download/SearchIt-Windows-x64.zip)** — Extract the entire ZIP into a writable folder and run `searchit.exe`. Keep the filter files and `uBlock0.chromium` folder next to it for ad blocking and the optional extension.
@@ -137,10 +138,11 @@ If you turn on the uBlock Origin extension, SearchIt lets the extension initiali
 - Each workspace has a colour. Click the workspace name to switch, recolour, rename or delete. The theme setting covers SearchIt and the pages that support it.
 - Use **Ctrl+T** to create a tab, **Ctrl+W** to close, **Ctrl+Shift+T** to reopen, **Ctrl+L** for the address bar, **Ctrl+Tab** to cycle, **Ctrl+1–9** to jump and **F11** for full screen. Change the letter bindings in Settings.
 - Start SearchIt with an address to open it. A profile runs in one window: launching it again passes the address to the open window.
-- **Ctrl+Shift+S** splits with the most recently used other page, and closes the split again. For a third or fourth page, press the split button or right-click a tab and choose **Add to split view**. Click a page to make the toolbar control it; it gets the outline. Opening another tab shows that tab alone, and the split returns when you go back to one of its tabs. A window has one split at a time, and it is not kept after a restart.
-- **Alt+Enter** in the address bar opens a Glance overlay. Keep it as a tab or dismiss it. Picture-in-picture targets the first video on the main page and depends on site and WebView2 support.
+- **Ctrl+Shift+S** splits with the most recently used other page, and closes the split again. For a third or fourth page, press the split button or right-click a tab and choose **Add to split view**. Click a page to make the toolbar control it. Opening another tab shows that tab alone, and the split returns when you go back to one of its tabs. Each workspace remembers its split and pane order across restarts.
+- **Copy clean link** in the menu or a tab's context menu removes common tracking parameters such as `utm_source` and `fbclid`. Copying the full URL from the address bar does the same. Partial selections and recognized signed URLs stay intact. For the unmodified link, right-click the tab and choose **Copy original address** when available.
+- **Alt+Enter** in the address bar opens a Glance overlay. Keep it as a tab or dismiss it. Picture-in-picture targets the first main-page video in WebView2. In Servo it prefers a playing video.
 - **Ctrl+D** bookmarks, **Ctrl+H** opens history, **Ctrl+J** lists downloads, where you can pause, continue, cancel, open or find them. A download goes on when you close its tab, but not when you close SearchIt. **Ctrl+Shift+N** opens a private window. Private windows skip session persistence.
-- Workspaces organize tabs. Named container tabs separate WebView2 site data. Reuse a name to share its login across workspaces. The default container is shared. Restoring or hibernating a tab saves its URL and title. **Hibernation discards unsaved forms, in-page state and back history.** The default timeout for background tabs is 15 minutes. Tabs that play sound or hold text you typed stay awake. Search boxes do not count. Putting a tab to sleep yourself skips that check.
+- Workspaces organize tabs. Named container tabs separate WebView2 site data. Reuse a name to share its login across workspaces. The default container is shared. After 15 minutes, unused tabs can sleep. Tabs playing sound stay awake during automatic sleep. Both manual and automatic sleep check for typed text, excluding search boxes. **Sleep reloads the page and can lose form state and back history.** SearchIt tries to restore the page scroll position and the time of the largest seekable video or audio track at the same address. Embedded frames, livestreams and pages that change layout may not resume exactly.
 - The address bar suggests up to seven unique URLs from local bookmarks and history. Use the up and down arrows to select a result, Enter to open it or Alt+Enter to preview it. Pressing Enter without selecting a suggestion uses the typed address or search query. Search defaults to DuckDuckGo and can be changed in Settings. Local shortcuts include !w, !gh, !yt, !g, !ddg, !mdn, !so and !r followed by a query.
 - **Ctrl+plus**, **Ctrl+minus**, **Ctrl+0** and Ctrl with the mouse wheel zoom. SearchIt remembers the zoom of each site.
 - **Ctrl+O** opens a web page, PDF, picture or other file from this PC. You can also type a path in the address bar or start SearchIt with one. Files on network shares are not opened.
@@ -153,7 +155,7 @@ If you turn on the uBlock Origin extension, SearchIt lets the extension initiali
 - Sleeping tabs you have not opened for a week move to **Library → Archive**, where you can search and reopen them. Pinned tabs stay. Change the time or turn it off under **Settings → Archive unused tabs**.
 - **Find in page**, **Print** and **Reader mode** are in the menu. The reader shows only the article, over the page, so nothing you typed is lost. **A−** and **A+** change the text size, which SearchIt remembers. Esc closes it. It finds articles by their running text, so it does not work on every page, and it does not read articles inside embedded frames.
 - **Remove an element** in the menu hides whatever you click on that site from then on. Bring everything back from the icon at the left of the address bar. An embedded frame can only be hidden as a whole.
-- The menu sets the video speed of the page. A playing video moves to a small window when you switch tabs and returns when you come back. Turn that off under **Settings → Mini player**. It covers videos in the page itself, not in embedded frames.
+- The menu remembers video speed for each site across tabs and restarts. Click the speed value to reset that site to **1×**. A playing video moves to a small window when you switch tabs and returns when you come back. Turn that off under **Settings → Mini player**. It covers videos in the page itself, not in embedded frames.
 
 ## Passwords
 
@@ -175,9 +177,9 @@ The desktop window asks GitHub for the latest release shortly after launch and o
 
 To publish a release:
 
-1. Raise **version** in Cargo.toml and run **cargo build --release**, which also updates Cargo.lock.
-2. Run **.\scripts\package.ps1**, commit and push. It builds the ZIP and the installer. The first run downloads Inno Setup into target\inno and checks its SHA-256 digest.
-3. Generate **SHA256SUMS.txt** for both downloads. Attach it alongside **SearchIt-Setup.exe** and **SearchIt-Windows-x64.zip** when publishing the GitHub release tagged **v** plus the version. Keep these names unchanged so the download links and updater continue to work.
+1. Update the version in Cargo.toml and engine/Cargo.toml. Run **cargo build --release** and **.\scripts\build-servo.ps1** to build both programs and update their lockfiles.
+2. Run **.\scripts\package.ps1** to create the ZIP, installer and **SHA256SUMS.txt**. The first run downloads Inno Setup into target\inno and checks its SHA-256 digest. Check that the ZIP contains **searchit-servo.exe**, **libEGL.dll** and **libGLESv2.dll**.
+3. Commit and push the source and tag the release commit with **v** plus the version. Attach **SHA256SUMS.txt**, **SearchIt-Setup.exe** and **SearchIt-Windows-x64.zip** to the GitHub release. Keep these names unchanged so the download links and updater continue to work.
 
 Drafts and pre-releases are not offered. The repository must be public and match **repository** in Cargo.toml.
 
@@ -205,7 +207,7 @@ The extension is the original Manifest V2 package. With WebView2 159 its network
 
 Settings > Web engine chooses between WebView2, the default, and Servo, a browser engine written in Rust. The choice appears once the Servo program sits next to searchit.exe.
 
-Build SearchIt first. In PowerShell 7 or later, initialize the pinned Servo revision and build the engine from the SearchIt directory.
+The Windows releases include the engine. To build it yourself, build SearchIt first. In PowerShell 7 or later, initialize the pinned Servo revision and build the engine from the SearchIt directory.
 
 ```powershell
 git submodule update --init servo
@@ -216,23 +218,29 @@ The script needs Visual Studio with C++, Rust, Git and [uv](https://docs.astral.
 
 With Servo chosen, Google Accounts, YouTube and other sign-in forms stay in Servo. Passwords saved in WebView2 are not filled in Servo. Blank pages, playback failures and crashes offer a switch to WebView2 for that tab. The page menu remembers a manual engine choice for the site. Settings can clear these choices. On the first launch after this update, SearchIt removes old Google Accounts and YouTube exceptions because previous versions added them automatically.
 
-Plain HTTP addresses outside localhost, threat warnings and download links still use WebView2. File pickers can require a manual switch.
+Changing the web engine in Settings or reopening a site through the page menu reloads each affected live tab. Before the first request, SearchIt transfers compatible cookies for the current address, including HttpOnly sign-in cookies, within the same profile and container. Switching back also carries over updated cookies and sign-outs for previously transferred cookies. This requires matching builds of SearchIt and its Servo helper.
+
+Only switch to Servo on sites you trust. Its cookie protections differ from WebView2's, including SameSite handling. SearchIt removes imported cookies from Servo's jar before normal shutdown to keep them out of its plain-text cookie file. The handoff does not synchronize closed or sleeping tabs, or guarantee a sign-in after a restart.
+
+Plain HTTP addresses outside localhost, threat warnings and download links still use WebView2. Servo uses Windows dialogs for file, folder and colour selection.
+
+With matching builds, **Remove an element** and **Undo** work across both engines, even with site blocking paused. Servo also supports **Ctrl+F**, reader mode, **Ctrl+P**, task recording, playback speed, tab mute, picture-in-picture and the automatic mini player. Find searches visible text in the main document or reader. Printing sends a simplified snapshot to the shell's print dialog. Complex layouts, embedded frames and images from other sites may be omitted. Servo developer tools show page HTML and recent console messages and can evaluate JavaScript expressions in the live page.
 
 On compatible Windows hardware, Servo shares Direct3D video textures with the renderer. Reading video pixels from a canvas can still require a copy to system memory. Audio, network buffers and the page itself also use RAM. If a driver has trouble displaying video, start SearchIt with the environment variable `SEARCHIT_DISABLE_D3D_VIDEO=1` to use the frame-copy path.
 
-When a playing tab stays hidden for 350 ms, Servo asks Media Foundation to deselect the video track on supported Media Source streams with audio. Returning to the tab restores the track. The site controls what it downloads and may pause or replace its player. Direct MP4 files skip drawing while hidden and keep decoding for reliable resumption.
+When a playing tab stays hidden for 350 ms, Servo asks Media Foundation to deselect the video track on supported Media Source streams with audio. Returning to the tab restores the track. The site controls what it downloads and may pause or replace its player. Direct MP4 files skip drawing while hidden and keep decoding for reliable resumption. A video shown in the floating player continues drawing while its tab is hidden.
 
 Servo is still young. In SearchIt it has these limits:
 
 - Servo on Windows has no process sandbox. A page that exploits a bug in it has your user rights. Use WebView2 for sites you don't trust.
-- Copy-protected video does not play. Find in page, reading mode, printing and similar page tools need WebView2.
-- The engines do not share cookies, so you sign in once in each. A tab loses its back history when it changes engine.
+- Copy-protected video does not play. Chromium DevTools and WebView2 site permission settings are specific to WebView2.
+- Some sites may ask you to sign in again when the engine changes. Partitioned cookies, other origins' cookies, local storage and IndexedDB stay separate. Back history and unsaved page state do not move between engines.
 - Clearing browsing data clears everything Servo keeps, whatever time range you pick.
 - It needs more memory. Thirteen open tabs took about 1.75 GB in all with Servo and 1.5 GB with WebView2. Many pages in one tab can take 2 GB before Servo gives memory back.
 - Speed depends on the page. Saved copies of six sites took 2.6 seconds together with Servo and 3.2 with WebView2, but long articles are slower, and a YouTube video keeps one to two processor cores busy.
 - Long titles are cut off without "…", and some size-dependent layouts (container queries) are ignored.
 - Servo uses the built-in filter lists even when WebView2 uses the uBlock Origin extension. It blocks network requests and applies hiding rules and scriptlets to the main page. Rules that must run before the first page script or inside individual frames may work differently. The site menu can pause blocking and reload the page.
-- Agents, tasks and recording always use WebView2.
+- Agents and task playback use WebView2. Servo records native clicks, ordinary form fields and Enter in text inputs. Custom editors and unnamed controls may need manual steps.
 - The ZIP and the installer do not include Servo yet.
 
 ### Debug log
@@ -243,7 +251,7 @@ The log stays on this PC as **debug.log** in the profile folder, one JSON entry 
 
 ### Change Servo's code
 
-**servo/** is a Git submodule: a private copy of Servo 0.9.0 without its web platform tests, plus fixes for YouTube, GitHub, dark pages and split view. Edit it and run `.\scripts\build-servo.ps1 -Quick` to try a change: it skips the slowest optimisations, so after its own long first build a small change takes under a minute. Run the script without **-Quick** for the program you use every day. Then commit twice, first in Servo and then the new pointer here.
+**servo/** is a Git submodule containing [the SearchIt fork of Servo 0.9.0](https://github.com/creatorkostas/servo) without its web platform tests, plus fixes for YouTube, GitHub, dark pages and split view. Edit it and run `.\scripts\build-servo.ps1 -Quick` to try a change: it skips the slowest optimisations, so after its own long first build a small change takes under a minute. Run the script without **-Quick** for the program you use every day. Then commit twice, first in Servo and then the new pointer here.
 
 ```powershell
 git -C servo add -A
@@ -384,7 +392,9 @@ node tests/window.mjs
 node tests/organize.mjs
 node tests/daily.mjs
 node tests/split.mjs
+node tests/engine-sessions.mjs target/debug/searchit.exe
 node tests/servo.mjs target/release/searchit.exe
+node tests/servo-tools.mjs target/debug/searchit.exe
 node tests/servo-ads.mjs target/debug/searchit.exe
 node tests/servo-cache.mjs target/debug/searchit.exe
 node tests/servo-perf.mjs target/debug/searchit.exe

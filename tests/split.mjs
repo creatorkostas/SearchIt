@@ -25,7 +25,9 @@ try{
  await j(`send('page',{id:${tab('/c')}.id})`);await until('focused page leads',`active().title==='/c'`);await same('split stays',names,'/a,/e,/c,/d')
  ok('outline follows',await j(`(()=>{const r=$('ring'),w=JSON.parse(previousLayout)[0].find(v=>v[0]===state.active);return !r.hidden&&r.offsetLeft===Math.round(w[1]-2)&&r.offsetTop===Math.round(w[2]-2)})()`))
  // Another tab shows alone, and the split waits
+ await j(`${tab('/d')}.used=1`)
  await j(`select(${tab('/b')}.id)`);await same('other tab alone',names,'/b');ok('no outline',await j(`$('ring').hidden`))
+ ok('a just-hidden pane gets the full idle timeout',await j(`!unused(${tab('/d')})&&unused(${tab('/d')},shown(),Date.now()+state.minutes*60000+1000)`))
  await j(`hibernate(${tab('/d')});select(${tab('/a')}.id)`);await same('split comes back',names,'/a,/e,/c,/d');await until('sleeping page wakes',`living.has(${tab('/d')}.id)&&!${tab('/d')}.sleep`)
  await j(`closeTab(state.active)`);await same('closing one keeps the rest',names,'/e,/c,/d')
  await j(`unsplit(${tab('/c')}.id);render()`);await same('remove one',names,'/e,/d')
