@@ -17,12 +17,22 @@ const MOST: usize = 100;
 pub struct Recording {
     pub tab: u64,
     steps: Vec<Value>,
+    _binding: Option<Binding>,
+}
+struct Binding {
     view: Rc<WebView>,
     receiver: ICoreWebView2DevToolsProtocolEventReceiver,
     token: i64,
     script: Rc<RefCell<Value>>,
 }
 impl Recording {
+    pub fn servo(tab: u64, url: &str) -> Self {
+        Self {
+            tab,
+            steps: vec![json!({"action":"open","url":url})],
+            _binding: None,
+        }
+    }
     pub fn start(
         view: Rc<WebView>,
         tab: u64,
@@ -77,10 +87,12 @@ impl Recording {
         Ok(Recording {
             tab,
             steps: vec![json!({"action":"open","url":url})],
-            view,
-            receiver,
-            token,
-            script,
+            _binding: Some(Binding {
+                view,
+                receiver,
+                token,
+                script,
+            }),
         })
     }
     /// Adds a step and returns how many there are.
@@ -111,7 +123,7 @@ impl Recording {
         crate::tasks::save(name, &self.steps)
     }
 }
-impl Drop for Recording {
+impl Drop for Binding {
     fn drop(&mut self) {
         unsafe {
             let _ = self

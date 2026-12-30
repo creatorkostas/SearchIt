@@ -74,7 +74,7 @@
   button('A−','Smaller text',()=>grow(-2));button('A+','Larger text',()=>grow(2));button('Close','Close reader',()=>dialog.close())
   dialog.setAttribute('aria-label','Reader');dialog.append(bar,text);root.append(dialog);document.documentElement.append(host)
   dialog.onclose=()=>{host.remove();delete document[KEY];tell({on:false,size})}
-  document[KEY]={next,close:()=>dialog.close()}
+  document[KEY]={next,text,close:()=>dialog.close()}
   grow(0);news=null;dialog.showModal();dialog.scrollTop=0;dialog.focus()
   return {on:true,size}
 })

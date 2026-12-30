@@ -208,6 +208,21 @@ impl Servo {
             .get_mut(container)
             .ok_or_else(|| "Servo did not start".into())
     }
+    /// Queue the import before the first layout can start a navigation.
+    pub fn handoff(
+        &mut self,
+        container: &str,
+        folder: &Path,
+        flags: &[&str],
+        proxy: &EventLoopProxy<Cmd>,
+        request: Value,
+    ) -> Result<(), String> {
+        let link = self.link(container, folder, flags, proxy)?;
+        link.standby_until = None;
+        link.orders
+            .send(request)
+            .map_err(|_| "Servo stopped".into())
+    }
     /// Starts the program of a container before its first page, and lets it get ready.
     pub fn warm(
         &mut self,
@@ -325,12 +340,17 @@ impl Servo {
         let link = self.links.get(container);
         link.map_or(Value::Null, |l| crate::native::used(l.process))
     }
-    /// Forgets a program that ended. Returns its pages and whether they were visible.
-    pub fn gone(&mut self, container: &str) -> Vec<(u64, bool)> {
+    /// Remove all of this program's pages before the shell redraws any split.
+    pub fn gone(&mut self, container: &str) -> Vec<u64> {
         self.links.remove(container);
-        let lost = self.pages.iter().filter(|(_, p)| p.container == container);
-        let lost = lost.map(|(id, p)| (*id, p.place.is_some())).collect();
-        self.pages.retain(|_, p| p.container != container);
+        let mut lost = Vec::new();
+        self.pages.retain(|&id, page| {
+            if page.container != container {
+                return true;
+            }
+            lost.push(id);
+            false
+        });
         lost
     }
 }

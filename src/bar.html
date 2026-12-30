@@ -148,6 +148,14 @@ h2{font-size:17px;font-weight:600;margin:0}p{margin:0;line-height:1.5;text-wrap:
 #glance{border-radius:14px;z-index:4}#glance>div{display:flex;align-items:center;gap:6px;height:42px;padding:0 7px 0 14px}
 #ring{position:fixed;border:2px solid var(--accent);border-radius:12px;pointer-events:none}
 .rim{position:fixed;z-index:9}
+#printPage{display:none}
+@media print{
+ body:has(#printPage){height:auto;overflow:visible;background:white;color:black;font:11pt/1.5 Georgia,serif}
+ body:has(#printPage)>:not(#printPage){display:none!important}
+ #printPage{display:block;overflow-wrap:anywhere;white-space:pre-wrap}
+ #printPage img{display:block;max-width:100%;max-height:90vh}
+ #printPage pre{white-space:pre-wrap}
+}
 .private #side,.private header{--accent:oklch(.8 .1 300)}
 @media(prefers-reduced-motion:reduce){*,:root{transition:none!important}#panel>*{animation:none}}
 </style>
@@ -221,11 +229,45 @@ const shown=(t=active())=>{
  if(!t?.url||t.crashed||t.insecure||!panes.includes(t.id))return t?[t]:[]
  return panes.map(id=>state.tabs.find(o=>o.id===id&&(o.all||o.space===state.space))).filter(o=>o?.url&&!o.crashed&&!o.insecure)
 }
+// Each workspace has its own ordered split, including any pins shared with others.
+function setSpace(name){
+ state.space=name
+ const ids=state.splits[name]
+ panes=Array.isArray(ids)?[...new Set(ids)].slice(0,4):[]
+}
+// An inactive workspace can lose a shared pin. Prune before tab IDs can be
+// reused on restart, including in sessions saved by older builds.
+function pruneSplits(){
+ const names=Object.keys(state.splits)
+ if(!names.length)return
+ const tabs=new Map(state.tabs.map(t=>[t.id,t]))
+ for(const name of names){
+  const ids=state.splits[name]
+  const valid=Array.isArray(ids)?[...new Set(ids)].filter(id=>{
+   const t=tabs.get(id)
+   return t?.url&&(t.all||t.space===name)
+  }).slice(0,4):[]
+  if(valid.length>=2&&state.spaces.includes(name))state.splits[name]=valid
+  else delete state.splits[name]
+ }
+}
 const unsplit=id=>{panes=panes.filter(p=>p!==id)}
-const save=()=>{if(privateMode)return;clearTimeout(timer);timer=setTimeout(flush,100)}
+// Debounce short bursts without letting a continuously changing page title
+// postpone every pending session update indefinitely.
+let saveDeadline
+function save(){
+ if(privateMode)return
+ const now=performance.now()
+ saveDeadline??=now+1000
+ clearTimeout(timer)
+ timer=setTimeout(flush,Math.min(100,saveDeadline-now))
+}
 // Live details of a page (loading, sound) mean nothing after a restart.
-const savedTab=({id,url,title,container,space,pin,all,used,sleep,group})=>({id,url,title,container,space,pin,all,used,sleep,group})
-const flush=()=>{if(!privateMode)send('save',{state:{...state,tabs:state.tabs.map(savedTab)}})}
+const savedTab=({id,url,title,container,space,pin,all,used,hiddenAt,sleep,group,resume})=>({id,url,title,container,space,pin,all,used,hiddenAt,sleep,group,resume})
+function flush(){
+ clearTimeout(timer);saveDeadline=undefined
+ if(!privateMode)send('save',{state:{...state,tabs:state.tabs.map(savedTab)}})
+}
 function node(tag,text,cls=''){const e=document.createElement(tag);e.className=cls;e.textContent=text;return e}
 function btn(text,fn,cls='',art){const e=node('button',text,cls);if(art)e.prepend(icon(art));e.onclick=fn;return e}
 function iconBtn(art,title,fn,cls=''){const e=btn('',fn,cls,art);e.title=title;e.setAttribute('aria-label',title);return e}
@@ -281,7 +323,7 @@ function layout(){
  const visible=[],regions=[]
  const put=(t,x,y,w,h,r=10)=>{
   if(!t?.url||t.crashed||t.insecure)return
-  if(!living.has(t.id)){living.set(t.id,t);t.zoom=1;t.servo=wantsServo(t)}
+  if(!living.has(t.id)){living.set(t.id,t);t.zoom=1;t.servo=wantsServo(t);t.audio=t.muted=t.mini=false}
   const at=visible.findIndex(v=>v.id===t.id);if(at>=0)visible.splice(at,1)
   visible.push({id:t.id,container:t.container,url:t.url,x,y,w,h,servo:t.servo})
   regions.push([x,y,w,h,r,false])
@@ -382,17 +424,39 @@ function updateRow(tab){
  const sound=r.children[1];sound.hidden=!tab.audio&&!tab.muted
  paint(sound,tab.muted?'mute':'sound');sound.title=tab.muted?'Unmute tab':'Mute tab'
 }
+function downloadButton(){
+ let busy=0,live=false
+ for(const d of state.downloads){if(d.state==='active')busy++;if(d.live)live=true}
+ $('loads').hidden=!live;$('loads').classList.toggle('primary',!!busy)
+ $('loads').title=busy?`Downloads (${busy} running)`:'Downloads (Ctrl+'+state.keys.Downloads+')'
+}
+// Bookmarks are added and removed as whole rows. Moving them between folders
+// leaves their URLs unchanged, so the toolbar can reuse this index.
+let bookmarkIndex
+function isBookmarked(url){
+ const list=state.bookmarks
+ if(bookmarkIndex&&(bookmarkIndex.list!==list||bookmarkIndex.count!==list.length))bookmarkIndex=null
+ if(!url)return false
+ if(!bookmarkIndex){
+  const urls=new Set()
+  for(const entry of list)urls.add(entry[1])
+  bookmarkIndex={list,count:list.length,urls}
+ }
+ return bookmarkIndex.urls.has(url)
+}
 function toolbar(){
  const t=active(),url=t?.url||''
+ if(url&&!panel.hidden){
+  const pace=panel.querySelector('.pace')
+  if(pace)pace.textContent=siteRate(t)+'×'
+ }
  $('back').disabled=!t?.back;$('forward').disabled=!t?.forward;$('reload').disabled=!url
  paint($('reload'),t?.loading?'stop':'reload');$('reload').title=t?.loading?'Stop loading':'Reload (Ctrl+R)'
  $('bar').hidden=!t?.loading||!url
  paint($('site'),!url?'search':t.insecure?'warn':isFile(url)?'folder':/^https:/i.test(url)?'lock':'warn')
  $('site').title=url?(t.insecure?'No encrypted connection':connection(url))+'. Site permissions':'Search'
- const busy=state.downloads.filter(d=>d.state==='active').length
- $('loads').hidden=!state.downloads.some(d=>d.live);$('loads').classList.toggle('primary',!!busy)
- $('loads').title=busy?`Downloads (${busy} running)`:'Downloads (Ctrl+'+state.keys.Downloads+')'
- const marked=state.bookmarks.some(b=>b[1]===url)
+ downloadButton()
+ const marked=isBookmarked(url)
  $('star').classList.toggle('on',marked);$('star').title=marked?'Remove bookmark (Ctrl+D)':'Bookmark this page (Ctrl+D)'
  $('shield').title='Ad blocking: '+(t?.url&&state.paused.includes(host(t.url))?'off for this site':state.extension&&!t?.servo?'uBlock Origin extension':state.full?'full':'basic')
  pill.classList.toggle('on',!!url)
@@ -429,26 +493,36 @@ function groupHead(name,count){
  if(h.fold!==fold){b.setAttribute('aria-expanded',!fold);h.classList.toggle('fold',fold);h.fold=fold}
  return h
 }
-function grouped(list){
+function grouped(list,order){
  const members=new Map()
  for(const t of list)if(t.group){
   if(!members.has(t.group))members.set(t.group,[])
   members.get(t.group).push(t)
  }
- if(!members.size)return list
+ if(!members.size){for(const t of list)order.push(t);return list}
  const out=[]
  for(const t of list){
-  if(!t.group){out.push(t);continue}
+  if(!t.group){order.push(t);out.push(t);continue}
   const all=members.get(t.group)
   if(!all)continue
   members.delete(t.group)
-  out.push(groupHead(t.group,all.length),...state.folded[foldKey(t.group)]?all.filter(o=>o.id===state.active):all)
+  const head=groupHead(t.group,all.length)
+  out.push(head)
+  for(const o of all){
+   order.push(o)
+   if(!head.fold||o.id===state.active)out.push(o)
+  }
  }
  return out
 }
 function pinTab(t){delete t.group;t.pin=true}
 // A tab from every workspace stays in the one where it is unpinned.
-function unpin(t){if(t.all)t.space=state.space;t.pin=t.all=false}
+function unpin(t){
+ const shared=t.all
+ if(shared)t.space=state.space
+ t.pin=t.all=false
+ if(shared)pruneSplits()
+}
 function pinEverywhere(t){
  pinTab(t);t.all=true
  state.tabs.splice(state.tabs.indexOf(t),1);state.tabs.splice(state.tabs.findLastIndex(o=>o.all)+1,0,t)
@@ -479,21 +553,39 @@ function groupMenu(name,e){
  ['group','Ungroup',()=>{for(const t of all())delete t.group;render()}],'-',['stop','Close tabs',()=>closeTabs(all()),0,'danger'])
 }
 const newGroup=t=>ask('New group',s=>join(t,s.slice(0,40)),'Name, such as Trip','Create')
-// Archived tabs are [title, address, date, workspace, group, container].
-function archive(tabs){
- for(const t of tabs){
-  if(t.url&&!privateMode)state.archive.unshift([t.title||pretty(t.url),t.url,Date.now(),t.space,t.group,t.container])
-  if(living.has(t.id))drop(t.id)
+// Sleeping and restored background tabs have no native view to close.
+function releaseTab(t){
+ if(warming===t.id){clearTimeout(warmTimer);warming=null}
+ const prepared=warmId===t.id
+ if(prepared){clearTimeout(expireTimer);warmId=null}
+ if(prepared||t.crashed||living.has(t.id))drop(t.id)
+}
+function mostRecent(own=false){
+ let best
+ for(const t of state.tabs){
+  if(t.all?own:t.space!==state.space)continue
+  if(!best||(t.used||0)>(best.used||0))best=t
  }
- state.archive.length=Math.min(2000,state.archive.length)
+ return best
+}
+// Archived tabs are [title, address, date, workspace, group, container, resume].
+function archive(tabs){
+ const added=[],now=Date.now()
+ for(let i=tabs.length-1;i>=0;i--){
+  const t=tabs[i]
+  if(t.url&&!privateMode&&added.length<2000)added.push([t.title||pretty(t.url),t.url,now,t.space,t.group,t.container,t.resume])
+  releaseTab(t)
+ }
+ if(added.length)state.archive=added.concat(state.archive.slice(0,2000-added.length))
  const gone=new Set(tabs);state.tabs=state.tabs.filter(t=>!gone.has(t))
- if(!active()){const last=local().sort((a,b)=>(b.used||0)-(a.used||0))[0];if(last)select(last.id);else fresh()}else render()
+ pruneSplits()
+ if(!active()){const last=mostRecent();if(last)select(last.id);else fresh()}else render()
 }
 function unarchive(e){
  const index=state.archive.indexOf(e)
  if(index<0)return
  state.archive.splice(index,1)
- const [title,url,,space,group,container]=e,t={id:++next,url,title,container:container||'default',space:state.spaces.includes(space)?space:state.space,pin:false}
+ const [title,url,,space,group,container,resume]=e,t={id:++next,url,title,resume,container:container||'default',space:state.spaces.includes(space)?space:state.space,pin:false}
  state.tabs.push(t);if(group)join(t,group);select(t.id)
 }
 // A page that is loaded may hold unsent text, so only sleeping tabs are put away.
@@ -501,27 +593,41 @@ function archiveUnused(){
  if(privateMode||!state.archiveDays)return
  const visible=shown(),now=Date.now()
  for(const t of state.tabs)t.used||=now
- const old=state.tabs.filter(t=>t.url&&!visible.includes(t)&&!t.pin&&!t.agent&&!living.has(t.id)&&now-t.used>state.archiveDays*864e5)
+ const old=state.tabs.filter(t=>t.url&&!visible.includes(t)&&!t.pin&&!t.agent&&!living.has(t.id)&&now-idleSince(t)>state.archiveDays*864e5)
  if(!old.length)return
  archive(old);toast(old.length===1?'1 unused tab archived':`${old.length} unused tabs archived`,'View',()=>library('archive'))
 }
-let renderedMode
+let renderedMode,previousPanes=[]
 // Most updates only change selection or activity. Leave the existing DOM
 // order alone until tabs move, switch workspaces or acquire groups or pins.
-let plainTabs,plainStrip
+let stripState
+function sameStrip(tabs,flat){
+ const last=stripState
+ if(!last||last.flat!==flat||last.space!==state.space||last.items.length!==tabs.length)return false
+ for(const [key,h] of heads)if(h.fold!==!!state.folded[key]||h.fold&&last.active!==state.active)return false
+ return tabs.every((t,i)=>{
+  const item=last.items[i]
+  return item.tab===t&&item.pin===t.pin&&item.group===t.group
+ })
+}
 function renderTabs(flat){
  const tabs=local()
- if(plainTabs&&plainStrip===flat&&plainTabs.length===tabs.length&&
-    tabs.every((t,i)=>t===plainTabs[i]&&!t.pin&&!t.group)){
-  for(const t of tabs)updateRow(t)
+ if(sameStrip(tabs,flat)){
+  for(const t of stripState.visible)updateRow(t)
+  stripState.active=state.active
   return
  }
  const pins=tabs.filter(t=>t.pin),rest=tabs.filter(t=>!t.pin),keep=new Set(tabs)
+ if(stripState&&stripState.flat!==flat){
+  if(flat){$('pins').replaceChildren();$('tabs').replaceChildren()}else $('strip').replaceChildren()
+ }
  for(const [tab,r] of tabRows)if(!keep.has(tab)){r.remove();tabRows.delete(tab)}
+ const visible=[],order=pins.slice()
  const fill=(box,list)=>{
   list.forEach((tab,i)=>{
    let r=tab
    if(!(tab instanceof Node)){
+    visible.push(tab)
     if(!tabRows.has(tab))tabRows.set(tab,makeRow(tab))
     updateRow(tab)
     r=tabRows.get(tab)
@@ -530,14 +636,15 @@ function renderTabs(flat){
   })
   while(box.children.length>list.length)box.lastChild.remove()
  }
- const rows=grouped(rest)
+ const rows=grouped(rest,order)
  if(flat)fill($('strip'),[...pins,...rows]);else{fill($('pins'),pins);fill($('tabs'),rows)}
  for(const [key,h] of heads)if(!h.isConnected)heads.delete(key)
- plainStrip=flat
- plainTabs=!pins.length&&rows===rest?tabs:null
+ stripState={flat,space:state.space,active:state.active,order,visible,items:tabs.map(tab=>({tab,pin:tab.pin,group:tab.group}))}
 }
 function render(){
- panes=panes.filter(id=>state.tabs.some(t=>t.id===id));if(panes.length<2)panes=[]
+ panes=panes.filter(id=>state.tabs.some(t=>t.id===id&&t.url&&(t.all||t.space===state.space)))
+ if(panes.length<2){panes=[];delete state.splits[state.space]}
+ else state.splits[state.space]=panes
  const t=active(),m=mode()
  renderedMode=m
  const [h,c]=tints[privateMode?'Iris':state.tints[state.space]]||tints[Object.keys(tints)[state.spaces.indexOf(state.space)%6]]
@@ -548,7 +655,11 @@ function render(){
  $('home').hidden=!!t?.url;$('crash').hidden=!t?.crashed
  $('insecure').hidden=!t?.insecure;if(t?.insecure)$('insecure').firstElementChild.textContent=host(t.insecure.url)+' has no secure connection'
  $('strip').hidden=m!=='horizontal'
- $('split').disabled=!t?.url;$('split').classList.toggle('primary',shown().length>1)
+ const visible=shown()
+ // The sleep timeout starts when a pane is hidden, even if it never had focus.
+ for(const pane of previousPanes)if(!visible.includes(pane))pane.hiddenAt=Date.now()
+ previousPanes=visible.filter(o=>o!==t)
+ $('split').disabled=!t?.url;$('split').classList.toggle('primary',visible.length>1)
  $('glance').hidden=!peek
  if(peek)$('glance').querySelector('span').textContent=peek.title||pretty(peek.url)
  if($('space').dataset.name!==state.space){$('space').dataset.name=state.space;$('space').replaceChildren(node('span',state.space,'grow'),icon('down'))}
@@ -591,21 +702,49 @@ function home(){
  if(privateMode)tip.textContent='History, bookmarks and tabs from this window are not saved.'
  else for(const [k,name] of [['!w','Wikipedia'],['!gh','GitHub'],['!yt','YouTube']])tip.append(node('kbd',k),' '+name+'\u2003')
 }
-function drop(id){if(recording?.id===id)cancelRecording();previousLayout=null;send('drop',{id});living.delete(id)}
+const handoffs=new Map()
+let handoffToken=0
+function cancelHandoff(id){
+ const job=handoffs.get(id)
+ if(job){send('cancel-handoff',{id});job.finish(null)}
+}
+function drop(id,keepWeb=false){cancelHandoff(id);if(recording?.id===id)cancelRecording();previousLayout=null;send('drop',{id,keepWeb});delete living.get(id)?.sleepRequest;living.delete(id)}
+// Wait for the destination cookie store before the first request. The shell
+// only sees a completion token, including when an older helper times out.
+async function switchTab(t,retry=true){
+ const {id,url,servo}=t
+ cancelHandoff(id)
+ if(living.get(id)!==t||!!servo===wantsServo(t))return false
+ const ok=await new Promise(resolve=>{
+  const token=++handoffToken,timeout=setTimeout(()=>{send('cancel-handoff',{id});finish(false)},5000)
+  function finish(ok){clearTimeout(timeout);handoffs.delete(id);resolve(ok)}
+  handoffs.set(id,{token,finish})
+  send('handoff',{id,url,token})
+ })
+ if(ok===null||living.get(id)!==t||t.servo!==servo||!!servo===wantsServo(t))return false
+ if(retry&&t.url!==url)return switchTab(t,false)
+ if(!ok)toast('Could not carry sign-ins over to the other engine')
+ drop(id,ok&&servo)
+ return true
+}
 // Servo shows encrypted sites, except the ones that need WebView2.
 let servoHere=false
 const wantsServo=t=>servoHere&&state.web==='servo'&&!t.web&&/^https:|^http:\/\/(localhost|127\.0\.0\.1)[:\/]/i.test(t.url)&&!state.webSites.includes(host(t.url))
-function useWeb(t,url=t.url,remember=true){
+async function useWeb(t,url=t.url,remember=true){
  if(remember){const h=host(url);if(h&&!state.webSites.includes(h))state.webSites.push(h)}
  else t.web=true
- drop(t.id);t.url=url;t.crashed=t.loading=false;save();render()
+ if(url===t.url&&t.servo&&living.has(t.id)){
+  if(!await switchTab(t))return
+ }else{drop(t.id);t.url=url}
+ t.crashed=t.loading=false;save();render()
 }
-function useServo(t){
+async function useServo(t){
  state.webSites=state.webSites.filter(h=>h!==host(t.url));t.web=false
- drop(t.id);save();render()
+ await switchTab(t);save();render()
 }
 function dismiss(){if(peek)drop(peek.id);peek=null;$('glance').hidden=true}
 function shut(){
+ endFind()
  panel.hidden=true;anchor=null;showSites=null
  // Library rows and their handlers can hold whole histories after dismissal.
  if(panel.childElementCount)panel.replaceChildren()
@@ -617,10 +756,10 @@ function select(id){
  dismiss();shut();address.blur();reveal=false
  const from=active()
  state.active=id
- if(!t.all)state.space=t.space
+ if(!t.all&&state.space!==t.space)setSpace(t.space)
  const now=shown();t.used=Date.now()
  if(from&&!now.includes(from)&&from.audio&&state.mini!==false){from.mini=true;send('mini',{id:from.id,on:true})}
- for(const o of now){if(o.mini){o.mini=false;send('mini',{id:o.id,on:false})}o.sleep=false}
+ for(const o of now){if(o.mini){o.mini=false;send('mini',{id:o.id,on:false})}o.sleep=false;delete o.sleepRequest}
  if(from&&from!==t)from.used=Date.now()
  render()
  if(t.url)send('page',{id})
@@ -640,16 +779,17 @@ function removeTabs(gone){
   if(t.agent){t.agent='';send('agent-stop')}
   // Keep a one-page WebView2 fallback for Undo, without persisting it across restarts.
   if(t.url&&!privateMode){closed.unshift({...savedTab(t),web:t.web});if(closed.length>20)closed.pop()}
-  drop(t.id)
+  releaseTab(t)
  }
  state.tabs=state.tabs.filter(t=>!gone.has(t))
+ pruneSplits()
 }
 function closeTabs(tabs,keep){
  // Select once, after removing the whole batch, so closing a group cannot wake its tabs.
  const gone=new Set(tabs),beside=shown().find(t=>!gone.has(t))
  removeTabs(gone)
  if(keep)select(keep.id)
- else if(!active()){const last=beside||local().sort((a,b)=>(b.used||0)-(a.used||0))[0];if(last)select(last.id);else fresh()}
+ else if(!active()){const last=beside||mostRecent();if(last)select(last.id);else fresh()}
  else render()
 }
 function reopen(){const t=closed.shift();if(!t){toast('No closed tabs to reopen');return}if(!state.spaces.includes(t.space))t.space=state.space;t.id=++next;state.tabs.push(t);select(t.id)}
@@ -667,6 +807,7 @@ const takeFocus=()=>{if(!document.hasFocus())send('focus')}
 function focusAddress(){shut();layout();takeFocus();address.focus();address.select()}
 function hide(){shut();render()}
 function show(kind,at,...items){
+ endFind()
  dismiss();panel.hidden=false;panel.dataset.kind=kind;anchor=at;showSites=null
  delete panel.dataset.suggest;delete panel.dataset.view
  panel.className=kind==='sheet'?'sheet':'scroll'
@@ -708,8 +849,8 @@ function toast(text,action,fn){
 }
 function space(name){
  if(!state.spaces.includes(name))state.spaces.push(name)
- state.space=name
- const last=local().filter(t=>!t.all).sort((a,b)=>(b.used||0)-(a.used||0))[0]
+ setSpace(name)
+ const last=mostRecent(true)
  if(last)select(last.id);else fresh('','default')
 }
 const newSpace=()=>ask('New workspace',s=>space(s.slice(0,40)),'Name, such as Work','Create')
@@ -729,26 +870,49 @@ function spaceMenu(){
   to=to.slice(0,40);if(state.spaces.includes(to)){if(to!==name)toast('That name is already used');return}
   state.spaces[state.spaces.indexOf(name)]=to;state.tints[to]=state.tints[name];delete state.tints[name]
   moveWorkspaceFolds(name,to)
+  delete state.splits[name]
   for(const t of state.tabs)if(t.space===name)t.space=to
   state.space=to;render()
  },'','Rename',name)],
  state.spaces.length>1&&['bin',count?`Delete and close ${count} tab${count>1?'s':''}`:'Delete workspace',()=>{
   removeTabs(new Set(own()))
   moveWorkspaceFolds(name)
+  delete state.splits[name]
   state.spaces=state.spaces.filter(s=>s!==name);for(const t of state.tabs)if(t.space===name)t.space=state.spaces[0];delete state.tints[name]
   space(state.spaces[0])
  },0,'danger'])
  const box=swatches();box.style.padding='8px 10px 12px';panel.prepend(box);layout()
 }
 function copy(text,done){const a=node('textarea',text);document.body.append(a);a.select();document.execCommand('copy');a.remove();toast(done)}
+// Filter the original fields without re-encoding the rest or touching fragments.
+function cleanLink(url){
+ if(!/^https?:\/\//i.test(url))return url
+ const hash=url.indexOf('#'),end=hash<0?url.length:hash,start=url.indexOf('?')
+ if(start<0||start>=end)return url
+ const fields=url.slice(start+1,end).split('&')
+ const keys=fields.map(field=>{
+  try{return decodeURIComponent(field.split('=',1)[0])}catch{return ''}
+ })
+ if(keys.some(k=>/^(?:signature|sig|x-amz-signature|x-goog-signature)$/i.test(k)))return url
+ const keep=fields.filter((_,i)=>!/^(?:utm_.+|fbclid|gclid|dclid|msclkid|gbraid|wbraid|twclid|ttclid|mc_cid|mc_eid|igshid|_hsenc|_hsmi)$/i.test(keys[i]))
+ return url.slice(0,start)+(keep.length?'?'+keep.join('&'):'')+url.slice(end)
+}
+const copyLink=url=>copy(cleanLink(url),'Clean link copied')
+address.oncopy=e=>{
+ const url=active()?.url
+ if(!url||address.value!==url||address.selectionStart!==0||address.selectionEnd!==url.length)return
+ const clean=cleanLink(url)
+ if(clean!==url){e.clipboardData.setData('text/plain',clean);e.preventDefault();toast('Clean link copied')}
+}
 function tabMenu(t,e){
  list([e.clientX,e.clientY],['pin',t.pin?'Unpin':'Pin',()=>{if(t.pin)unpin(t);else pinTab(t);render()}],
  !t.all&&!t.agent&&['pin','Pin in every workspace',()=>pinEverywhere(t)],
  canAdd(t)&&['split','Add to split view',()=>addPane(t)],
  shown().length>1&&shown().includes(t)&&['split','Remove from split view',()=>{unsplit(t.id);render()}],
  t.url&&['copy','Duplicate',()=>fresh(t.url,t.container)],
- t.url&&['copy','Copy address',()=>copy(t.url,'Address copied')],
- t.id!==state.active&&t.url&&!t.sleep&&!t.agent&&['moon','Put to sleep',()=>{unsplit(t.id);hibernate(t);render()}],
+ t.url&&['copy','Copy clean link',()=>copyLink(t.url)],
+ t.url&&cleanLink(t.url)!==t.url&&['copy','Copy original address',()=>copy(t.url,'Address copied')],
+ t.id!==state.active&&t.url&&!t.sleep&&!t.agent&&['moon','Put to sleep',()=>hibernate(t)],
  !t.pin&&['group','Add to group',()=>{const all=groups(t.space).filter(g=>g!==t.group);if(!all.length)newGroup(t);else list([e.clientX,e.clientY],...all.map(g=>['group',g,()=>join(t,g)]),'-',['plus','New group',()=>newGroup(t)])}],
  t.group&&['undo','Remove from group',()=>join(t)],
  t.id!==state.active&&t.url&&!t.agent&&['archive','Archive',()=>archive([t])],
@@ -763,29 +927,45 @@ function bookmark(){
 }
 // Bookmarks are [title, address, folder]. Nested folder names are joined with " / ".
 const inside=folder=>state.bookmarks.filter(b=>b[2]===folder||b[2]?.startsWith(folder+' / '))
-function subfolders(folder){
- const start=folder?folder+' / ':'',names=new Set()
- for(const b of state.bookmarks)if(b[2]&&b[2].startsWith(start)&&b[2]!==folder)names.add(b[2].slice(start.length).split(' / ')[0])
- return [...names].sort((a,b)=>a.localeCompare(b)).map(n=>start+n)
+// Group once per operation instead of rescanning every bookmark for each folder.
+function bookmarkTree(){
+ const branch=(name,path)=>({name,path,children:new Map(),entries:[],count:0})
+ const root=branch('','')
+ for(const b of state.bookmarks){
+  let parent=root
+  if(b[2])for(const name of b[2].split(' / ')){
+   if(!parent.children.has(name))parent.children.set(name,branch(name,parent.path?parent.path+' / '+name:name))
+   parent=parent.children.get(name)
+   parent.count++
+  }
+  parent.entries.push(b)
+ }
+ return root
 }
-const allFolders=(folder='')=>subfolders(folder).flatMap(f=>[f,...allFolders(f)])
+const folders=parent=>[...parent.children.values()].sort((a,b)=>a.name.localeCompare(b.name))
+function allFolders(){
+ const paths=[]
+ function visit(parent){for(const f of folders(parent)){paths.push(f.path);visit(f)}}
+ visit(bookmarkTree())
+ return paths
+}
 // Renaming to an empty name moves the contents one level up.
 function refile(from,to){for(const b of inside(from))b[2]=(to+b[2].slice(from.length)).replace(/^ \/ /,'');save()}
 function moveBookmark(e,at){
  const back=()=>library('bookmarks','',e[2]||''),put=folder=>{e[2]=folder;save();back()}
  list(at,['star','No folder',()=>put(''),0,e[2]?'':'primary'],...allFolders().map(f=>['folder',f,()=>put(f),0,f===e[2]?'primary':'']),'-',['plus','New folder',()=>ask('New folder',s=>put(s.slice(0,80)),'Name, such as Recipes','Move here')])
 }
-function folderRow(folder){
- const r=node('div','','entry'),name=folder.split(' / ').at(-1),up=folder.split(' / ').slice(0,-1).join(' / '),n=inside(folder).length
+function folderRow({path:folder,name,count:n}){
+ const r=node('div','','entry'),up=folder.split(' / ').slice(0,-1).join(' / ')
  const b=btn('',()=>library('bookmarks','',folder),'grow');b.style.display='flex';b.append(icon('folder'),node('span',name,'grow'),node('span',n+(n===1?' bookmark':' bookmarks'),'dim'))
  r.append(b,iconBtn('edit','Rename folder',()=>ask('Rename folder',s=>{refile(folder,(up?up+' / ':'')+s.replaceAll(' / ','/').slice(0,80));library('bookmarks','',up)},'','Rename',name),'mini'),
  iconBtn('bin','Remove folder and keep its bookmarks',()=>{refile(folder,up);library('bookmarks','',up)},'mini'))
  return r
 }
 function exportBookmarks(){
- const esc=s=>{const e=node('i',s);return e.innerHTML.replaceAll('"','&quot;')}
- const level=folder=>'<DL><p>\n'+subfolders(folder).map(f=>'<DT><H3>'+esc(f.split(' / ').at(-1))+'</H3>\n'+level(f)).join('')+state.bookmarks.filter(b=>(b[2]||'')===folder).map(b=>`<DT><A HREF="${esc(b[1])}">${esc(b[0])}</A>\n`).join('')+'</DL><p>\n'
- return '<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">\n<TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n'+level('')
+ const esc=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+ const level=folder=>'<DL><p>\n'+folders(folder).map(f=>'<DT><H3>'+esc(f.name)+'</H3>\n'+level(f)).join('')+folder.entries.map(b=>`<DT><A HREF="${esc(b[1])}">${esc(b[0]||b[1])}</A>\n`).join('')+'</DL><p>\n'
+ return '<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">\n<TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n'+level(bookmarkTree())
 }
 function readBookmarks(text){
  return [...new DOMParser().parseFromString(text,'text/html').querySelectorAll('a[href]')].filter(a=>/^https?:/i.test(a.getAttribute('href'))).map(a=>{
@@ -808,31 +988,44 @@ function merge(lists){
    else if(k==='bookmarks'&&b[2]&&!old[2])old[2]=b[2]
   }
  }
+ toolbar();if(!active()?.url)home()
  save();toast(added?`Imported ${added} new bookmarks and pages`:'Everything there was already imported')
 }
 const size=n=>{const i=n<1e3?0:Math.min(4,Math.floor(Math.log10(n)/3));return (n/1e3**i).toFixed(i&&n/1e3**i<100?1:0)+' '+['B','KB','MB','GB','TB'][i]}
 const fileName=d=>d.path.split(/[\\/]/).pop()
-const progress=d=>({done:size(d.got),failed:d.cancelled?'Cancelled':'Did not finish'})[d.state]||(d.state==='paused'?'Paused, ':'')+size(d.got)+(d.total>0?' of '+size(d.total):'')
+function progress(d){
+ if(d.state==='failed')return d.cancelled?'Cancelled':'Did not finish'
+ if(d.state==='done')return size(d.got)
+ return (d.state==='paused'?'Paused, ':'')+size(d.got)+(d.total>0?' of '+size(d.total):'')
+}
+const unfinished=d=>d.state==='active'||d.state==='paused'
+function pauseButton(button,d){
+ const paused=d.state==='paused'
+ paint(button,paused?'play':'pause')
+ button.title=paused?'Continue':'Pause';button.setAttribute('aria-label',button.title)
+}
 function downloadRow(d,refresh){
- const r=node('div','','entry'),b=btn('',()=>{if(d.state==='done')send('file',{path:d.path})},'grow'),act=(art,title,act)=>iconBtn(art,title,()=>send('transfer',{id:d.id,act}),'mini')
+ const r=node('div','','entry'),b=btn('',()=>{if(d.state==='done')send('file',{path:d.path})},'grow')
  b.style.display='flex';b.title=d.path+'\n'+d.url;b.append(favicon(d.url),node('span',fileName(d),'grow'),node('span',progress(d),'dim'));r.dataset.download=d.id;r.append(b)
- if(d.state==='active')r.append(act('pause','Pause','pause'))
- if(d.state==='paused')r.append(act('play','Continue','resume'))
- if(d.state==='active'||d.state==='paused')r.append(iconBtn('stop','Cancel',()=>{d.cancelled=true;send('transfer',{id:d.id,act:'cancel'})},'mini'))
- else{
+ if(unfinished(d)){
+  const toggle=btn('',()=>send('transfer',{id:d.id,act:d.state==='paused'?'resume':'pause'}),'mini toggle')
+  pauseButton(toggle,d)
+  r.append(toggle,iconBtn('stop','Cancel',()=>{d.cancelled=true;send('transfer',{id:d.id,act:'cancel'})},'mini'))
+ }else{
   if(d.state==='done')r.append(iconBtn('folder','Show in folder',()=>send('file',{path:d.path,show:true}),'mini'))
   r.append(iconBtn('bin','Remove from this list',()=>{
    const i=state.downloads.indexOf(d)
    if(i!==-1)state.downloads.splice(i,1)
-   save();refresh();toolbar();layout()
+   save();refresh();downloadButton();layout()
   },'mini'))
  }
  return r
 }
-const unfinished=d=>d.state==='active'||d.state==='paused'
 function transfer(i){
  let d=state.downloads.find(d=>d.id===i.id)
- const was=d?.state
+ // Progress and browser-exit events contain only the fields that changed.
+ if(!d&&(!i.path||!i.state))return
+ const was=d?.state,path=d?.path,url=d?.url,running=d&&unfinished(d)
  if(!d){d={at:Date.now(),live:true};state.downloads.unshift(d)}
  Object.assign(d,i)
  // Never discard the controls for a running or resumable transfer to cap the list.
@@ -841,20 +1034,28 @@ function transfer(i){
   if(oldest>=0)state.downloads.splice(oldest,1)
  }
  const open=!panel.hidden&&panel.dataset.view==='downloads'
- if(was===d.state){const e=open&&panel.querySelector(`[data-download="${d.id}"] .dim`);if(e)e.textContent=progress(d);return}
- save();toolbar()
- if(open)library('downloads',panel.querySelector('input').value)
+ if((was===d.state||running&&unfinished(d))&&path===d.path&&url===d.url){
+  const row=open&&panel.querySelector(`[data-download="${d.id}"]`)
+  if(row){
+   const e=row.querySelector('.dim'),label=progress(d)
+   if(e.textContent!==label)e.textContent=label
+   if(was!==d.state)pauseButton(row.querySelector('.toggle'),d)
+  }
+  if(was!==d.state){save();downloadButton()}
+  return
+ }
+ save();downloadButton()
+ if(open){panel.querySelector('input').oninput();layout()}
  else if(d.state==='done')toast(fileName(d)+' downloaded','Open',()=>send('file',{path:d.path}))
  else if(!was)toast('Downloading '+fileName(d),'Show',()=>library('downloads'))
  else if(d.state==='failed'&&!d.cancelled)toast(fileName(d)+' did not finish','Show',()=>library('downloads'))
- layout()
 }
 // Closing the window would stop a running download.
 function leave(go){if(state.downloads.some(unfinished))toast('Closing will stop unfinished downloads','Close anyway',go);else go()}
 let dateFormat
-function day(at){
+function day(at,today=new Date().setHours(0,0,0,0)){
  if(!at)return 'Earlier'
- const days=Math.round((new Date().setHours(0,0,0,0)-new Date(at).setHours(0,0,0,0))/864e5)
+ const days=Math.round((today-new Date(at).setHours(0,0,0,0))/864e5)
  if(!Number.isFinite(days))return 'Earlier'
  if(days<2)return days<1?'Today':'Yesterday'
  dateFormat??=new Intl.DateTimeFormat(undefined,{weekday:'long',day:'numeric',month:'long'})
@@ -877,33 +1078,46 @@ function library(key,query='',folder=''){
  let rows=new Map(),action
  if(key==='history')action=btn('Clear history',clearHistory,'soft')
  if(key==='bookmarks')action=btn('Export…',()=>send('pick',{what:'export',html:exportBookmarks()}),'soft')
- if(key==='downloads')action=btn('Clear list',()=>{state.downloads=state.downloads.filter(unfinished);save();library('downloads');toolbar()},'soft')
+ if(key==='downloads')action=btn('Clear list',()=>{state.downloads=state.downloads.filter(unfinished);save();fill();downloadButton();layout()},'soft')
  const more=node('p','Showing the first 200. Search to narrow the list.','empty')
  for(const [k,name] of [['bookmarks','Bookmarks'],['history','History'],['downloads','Downloads'],['archive','Archive']])seg.append(btn(name,()=>library(k,find.value),k===key?'on':''))
  find.placeholder='Search '+key;find.setAttribute('aria-label',find.placeholder);find.value=query
  const fill=()=>{
   const q=find.value.trim().toLowerCase(),hits=[]
+  const limit=key==='downloads'?state.downloads.length:200
   if(action)action.hidden=key==='downloads'?!state.downloads.some(d=>d.state==='done'||d.state==='failed'):!state[key].length
-  const text=key==='downloads'?d=>fileName(d)+' '+d.url:e=>e[0]+' '+e[1],here=key==='bookmarks'&&!q
-  for(const e of state[key]){if(here?(e[2]||'')===folder:!q||text(e).toLowerCase().includes(q))hits.push(e);if(hits.length>200)break}
-  const nextRows=new Map(),content=[]
+  const here=key==='bookmarks'&&!q
+  const nextRows=new Map(),content=[],today=new Date().setHours(0,0,0,0)
   let group
   if(here){
    if(folder)content.push(btn(folder,()=>library('bookmarks','',folder.split(' / ').slice(0,-1).join(' / ')),'','back'))
-   content.push(...subfolders(folder).map(folderRow))
+   let parent=bookmarkTree()
+   if(folder)for(const name of folder.split(' / '))parent=parent?.children.get(name)
+   if(parent){content.push(...folders(parent).map(folderRow));hits.push(...parent.entries.slice(0,201))}
+  }else{
+   const text=key==='downloads'?d=>(fileName(d)+' '+d.url).toLowerCase():entryText
+   for(const e of state[key]){if(!q||text(e).includes(q))hits.push(e);if(hits.length>limit)break}
   }
-  for(const e of hits.slice(0,200)){
-   if(key==='downloads'){content.push(downloadRow(e,fill));continue}
+  for(const e of hits.slice(0,limit)){
+   if(key==='downloads'){
+    let item=rows.get(e)
+    const kind=unfinished(e)?'unfinished':e.state
+    if(!item||item.kind!==kind||item.path!==e.path||item.url!==e.url)
+     item={row:downloadRow(e,fill),kind,path:e.path,url:e.url}
+    nextRows.set(e,item);content.push(item.row);continue
+   }
+   const cached=rows.get(e),image=state.icons[host(e[1])]
+   let label
    if(key==='history'||key==='archive'){
-    const label=day(e[2])
+    label=cached?.today===today&&cached.at===e[2]?cached.label:day(e[2],today)
     if(group!==label){
      const heading=out.children[content.length]
      content.push(heading?.tagName==='H3'&&heading.textContent===label?heading:node('h3',label))
      group=label
     }
    }
-   const cached=rows.get(e),image=state.icons[host(e[1])]
    if(cached&&cached.image===image&&cached.title===e[0]&&cached.url===e[1]){
+    cached.today=today;cached.at=e[2];cached.label=label
     nextRows.set(e,cached);content.push(cached.row);continue
    }
    const r=node('div','','entry'),b=btn('',()=>key==='archive'?unarchive(e):open(e[1]),'grow');b.style.display='flex'
@@ -911,20 +1125,25 @@ function library(key,query='',folder=''){
    r.append(b,iconBtn('peek','Preview',()=>glance(e[1]),'mini'))
    if(key==='bookmarks')r.append(iconBtn('folder','Move to a folder',ev=>moveBookmark(e,[ev.clientX,ev.clientY]),'mini'))
    r.append(iconBtn('bin','Remove',()=>{
-    // Background navigation replaces the history array and title updates replace rows.
+   // A background visit can move or replace a row while the panel stays open.
     const entries=state[key],i=key==='history'?entries.findIndex(h=>h[1]===e[1]):entries.indexOf(e)
     if(i!==-1)entries.splice(i,1)
     fill();save();toolbar()
     if(!active()?.url)home()
     layout()
    },'mini'))
-   nextRows.set(e,{row:r,title:e[0],url:e[1],image});content.push(r)
+   nextRows.set(e,{row:r,title:e[0],url:e[1],image,today,at:e[2],label});content.push(r)
   }
   rows=nextRows
-  if(hits.length>200)content.push(more)
+  if(hits.length>limit)content.push(more)
   // Consecutive prefixes often match the same visible rows. Moving them
   // through a fragment would still invalidate layout and reset focus.
-  if(out.childElementCount!==content.length||content.some((el,i)=>out.children[i]!==el))out.replaceChildren(...content)
+  if(key==='downloads'){
+   // Keep the search caret and unrelated controls in place during transfers.
+   const keep=new Set(content)
+   for(const child of [...out.children])if(!keep.has(child))child.remove()
+   content.forEach((el,i)=>{if(out.children[i]!==el)out.insertBefore(el,out.children[i]||null)})
+  }else if(out.childElementCount!==content.length||content.some((el,i)=>out.children[i]!==el))out.replaceChildren(...content)
   if(!hits.length&&!(here&&out.children.length))out.append(node('p',q?`Nothing matches “${find.value.trim()}”.`:key==='history'?'Pages you visit will appear here.':key==='downloads'?'Files you download will appear here.':key==='archive'?'Tabs you have not used for a while move here.':'Press Ctrl+'+state.keys.Bookmark+' on a page to bookmark it.','empty'))
  }
  find.oninput=fill;fill()
@@ -936,28 +1155,74 @@ function glance(url){
  dismiss();peek={id:++next,url,container:active().container,space:state.space,pin:false}
  shut();render();send('page',{id:peek.id})
 }
-function recent(){
- const visible=shown()
- return local().filter(t=>t.url&&!visible.includes(t)).sort((a,b)=>(b.used||0)-(a.used||0))
+const splittable=t=>t?.url&&!t.crashed&&!t.insecure
+function insertRecent(best,t,limit){
+ const at=t.used||0
+ let i=best.length
+ while(i&&at>(best[i-1].used||0))i--
+ best.splice(i,0,t)
+ if(best.length>limit)best.pop()
+}
+function recent(limit=8){
+ const visible=shown(),best=[]
+ for(const t of state.tabs){
+  if(!(t.all||t.space===state.space)||!splittable(t)||visible.includes(t))continue
+  const at=t.used||0
+  if(best.length===limit&&at<=(best.at(-1).used||0))continue
+  insertRecent(best,t,limit)
+ }
+ return best
 }
 // Starts from the open page, or from the split it belongs to.
 const base=()=>panes.includes(state.active)?panes:[state.active]
-const canAdd=t=>!!t.url&&!!active().url&&!shown().includes(t)&&base().length<4
-function addPane(t){panes=[...base().filter(id=>id!==t.id),t.id];t.sleep=false;hide()}
+const canAdd=t=>!!splittable(t)&&!!splittable(active())&&!shown().includes(t)&&base().length<4
+function addPane(t){panes=[...base().filter(id=>id!==t.id),t.id];t.sleep=false;delete t.sleepRequest;hide()}
 const askPane=()=>ask('Split with another page',s=>{panes=[...base(),next+1];fresh(urlFor(s))},'Search or enter address','Split')
 function split(){
  if(shown().length>1){panes=[];render();return}
- if(!active().url){toast('Open a page first, then split it');return}
- const t=recent()[0]
+ if(!splittable(active())){toast('Open a page first, then split it');return}
+ const t=recent(1)[0]
  if(t){panes=[];addPane(t)}else askPane()
 }
 function splitMenu(){
  const room=base().length<4
- list(below($('split')),...(room?recent().slice(0,8).map(t=>['plus',t.title||pretty(t.url),()=>addPane(t)]):[]),room&&['search','Another page',askPane],room&&'-',['split','Close split view',split,state.keys.Split])
+ list(below($('split')),...(room?recent().map(t=>['plus',t.title||pretty(t.url),()=>addPane(t)]):[]),room&&['search','Another page',askPane],room&&'-',['split','Close split view',split,state.keys.Split])
 }
-function hibernate(t){drop(t.id);t.sleep=true;t.ubo=t.loading=t.audio=false}
-const nav=op=>{const t=active();if(t.insecure&&/^(back|forward|reload)$/.test(op))t.insecure=null;send(op,{id:t.id})}
-const cycle=n=>{const tabs=local();select(tabs[(tabs.indexOf(active())+n+tabs.length)%tabs.length].id)}
+let sleepToken=0
+function hibernate(t,automatic=false){
+ if(t===active()||t.agent||t.id===recording?.id)return
+ const detach=shown().includes(t)
+ if(automatic&&detach)return
+ if(!living.has(t.id)){t.sleep=true;updateRow(t);save();return}
+ const token=++sleepToken
+ t.sleepRequest={token,automatic,url:t.url,detach,space:state.space}
+ send('sleep',{id:t.id,token,url:t.url})
+}
+function finishSleep(t,result){
+ const job=t.sleepRequest
+ if(!job||result?.token!==job.token)return
+ delete t.sleepRequest
+ if(t.url!==job.url||living.get(t.id)!==t||t===active()||t.agent||t.id===recording?.id||job.automatic&&!unused(t))return
+ if(job.detach?job.space!==state.space:shown().includes(t))return
+ const p=result.position
+ if(!p||![p.x,p.y,p.at,p.index].every(Number.isFinite)){
+  if(!job.automatic)toast('Tab kept awake to protect unsaved work')
+  return
+ }
+ if(p.x||p.y||p.at)t.resume={url:t.url,x:p.x,y:p.y,at:p.at,index:p.index,video:p.video===true,duration:Number.isFinite(p.duration)?p.duration:0}
+ else delete t.resume
+ drop(t.id);t.sleep=true;t.ubo=t.loading=t.audio=false
+ if(job.detach){unsplit(t.id);render()}else{updateRow(t);save()}
+}
+const nav=op=>{
+ const t=active()
+ if(t.servo&&op==='find')return servoFind(t)
+ if(t.servo&&op==='tools')return servoTools(t)
+ if(t.insecure&&/^(back|forward|reload)$/.test(op))t.insecure=null
+ send(op,{id:t.id})
+}
+// Use the visual order, including folded members so they remain reachable.
+const cycle=n=>{const tabs=stripState.order;select(tabs[(tabs.indexOf(active())+n+tabs.length)%tabs.length].id)}
 const actions={New:()=>{if(active()?.url)fresh();else focusAddress()},Close:()=>closeTab(state.active),Address:focusAddress,Bookmark:bookmark,History:()=>library('history'),Downloads:()=>library('downloads'),Open:()=>send('pick',{what:'page'}),Private:()=>send('private'),Compact:()=>{state.layout=state.layout==='compact'?'vertical':'compact';reveal=false;hide()},Split:split,Glance:()=>ask('Preview a page',s=>glance(urlFor(s)),'Search or enter address','Preview'),Reopen:reopen,Next:()=>cycle(1),Command:()=>{if(!panel.hidden&&panel.dataset.view==='command')hide();else commandBar()}}
 const arts={New:'plus',Close:'stop',Address:'search',Bookmark:'star',History:'clock',Downloads:'save',Private:'mask',Compact:'side',Split:'split',Glance:'peek',Reopen:'undo',Next:'move',Open:'folder'}
 function commands(){
@@ -965,7 +1230,7 @@ function commands(){
  return [...Object.keys(arts).map(k=>[arts[k],labels[k],actions[k],'Ctrl+'+state.keys[k]]),
  ['gear','Settings',settings],['star','Bookmarks',()=>library('bookmarks')],['archive','Archived tabs',()=>library('archive')],['copy','Saved passwords',logins],['lock','Site permissions',allSites],
  ['robot','Tasks',showTasks],['clock','Agent activity',showLog],['bin','Clear browsing data',clearSheet],['box','New container tab',newContainer],['plus','New workspace',newSpace],['group','Group this tab',()=>newGroup(active())],
- ...(url?[['search','Find in page',find,'Ctrl+F'],['print','Print',print,'Ctrl+P'],['reader','Reader mode',reader],['record','Record a task',record],['plus','Build a task',()=>editTask()],['zap','Remove an element',zap],['pip','Picture in picture',()=>nav('pip')],['code','Developer tools',()=>nav('tools')],...(shown().length>1&&base().length<4?[['split','Add a page to the split',splitMenu]]:[]),['plus','Zoom in',()=>zoom(1)],['min','Zoom out',()=>zoom(-1)],...[1,1.25,1.5,2].map(n=>['play','Video speed '+n+'×',()=>rate(n)])]:[]),
+ ...(url?[['copy','Copy clean link',()=>copyLink(url)],['search','Find in page',find,'Ctrl+F'],['print','Print',print,'Ctrl+P'],['reader','Reader mode',reader],['record','Record a task',record],['plus','Build a task',()=>editTask()],['zap','Remove an element',zap],['pip','Picture in picture',()=>nav('pip')],['code','Developer tools',()=>nav('tools')],...(shown().length>1&&base().length<4?[['split','Add a page to the split',splitMenu]]:[]),['plus','Zoom in',()=>zoom(1)],['min','Zoom out',()=>zoom(-1)],...[1,1.25,1.5,2].map(n=>['play','Video speed '+n+'×',()=>rate(n)])]:[]),
  ...state.spaces.filter(s=>s!==state.space).map(s=>['side','Go to workspace '+s,()=>space(s)]),
  ...tasks.map(t=>['play','Run task '+t.name,()=>runTask(t.name)])]
 }
@@ -977,14 +1242,21 @@ function commandBar(){
  const go=i=>{const run=rows[i]?.run;if(run){shut();layout();run()}}
  const mark=i=>{rows[at]?.classList.remove('primary');at=(i+rows.length)%rows.length;rows[at]?.classList.add('primary');rows[at]?.scrollIntoView({block:'nearest'})}
  const fill=()=>{
-  const q=find.value.trim().toLowerCase(),words=q.split(/\s+/),hit=text=>words.every(w=>text.toLowerCase().includes(w)),items=[]
+  const q=find.value.trim().toLowerCase(),words=q.split(/\s+/),items=[],current=active()
+  const hit=text=>{if(!q)return true;const lower=text.toLowerCase();return words.every(w=>lower.includes(w))}
   const add=(front,text,hint,run)=>{const b=btn('',()=>go(rows.indexOf(b)));b.run=run;b.append(front,node('span',text,'grow'),node('span',hint,'dim'));items.push(b)}
-  const tabs=state.tabs.filter(t=>t.url&&t!==active()&&hit((t.title||'')+' '+t.url)).sort((a,b)=>(b.used||0)-(a.used||0)).slice(0,5)
+  const tabs=[]
+  for(const t of state.tabs){
+   if(!t.url||t===current)continue
+   const used=t.used||0
+   if(tabs.length===5&&used<=(tabs[4].used||0))continue
+   if(q&&!hit((t.title||'')+' '+t.url))continue
+   insertRecent(tabs,t,5)
+  }
   for(const t of tabs)add(favicon(t.url),t.title||pretty(t.url),t.space===state.space?'Tab':'Tab in '+t.space,()=>select(t.id))
   for(const [art,text,run,hint] of commands().filter(c=>hit(c[1])).slice(0,q?7:6))add(icon(art),text,hint||'',run)
   if(q){
-   const open=new Set(tabs.map(t=>t.url))
-   for(const [title,url] of matches(q))if(!open.has(url))add(favicon(url),title,host(url),()=>fresh(url))
+   for(const [title,url] of matches(q,tabs.map(t=>t.url)))add(favicon(url),title,host(url),()=>fresh(url))
    const url=urlFor(find.value);add(icon('search'),find.value.trim(),url.startsWith((engines[state.engine]||engines.ddg)[1])?'Search':'Open',()=>fresh(url))
   }
   rows=items;out.replaceChildren(...items);at=0;mark(0);layout()
@@ -999,6 +1271,61 @@ function commandBar(){
 }
 const onPage=()=>{const t=active();if(t.url&&living.has(t.id)&&!t.crashed&&!t.insecure)return t;toast('Open a web page first')}
 const find=()=>{if(onPage())nav('find')},print=()=>{if(onPage())nav('print')}
+let finding,findRequest=0
+function endFind(){
+ if(!finding)return
+ clearTimeout(finding.timer)
+ send('find',{id:finding.id,query:'',request:++findRequest})
+ finding=null
+}
+function servoFind(t){
+ const input=node('input','','field grow'),count=node('span','','dim'),box=node('div','')
+ input.placeholder='Find in page';input.setAttribute('aria-label',input.placeholder)
+ count.setAttribute('role','status')
+ box.style.cssText='display:flex;align-items:center;gap:4px'
+ const search=step=>{
+  clearTimeout(finding.timer)
+  send('find',{id:t.id,query:input.value,step,request:++findRequest})
+ }
+ const close=()=>{hide();send('page',{id:t.id})}
+ input.oninput=()=>{clearTimeout(finding.timer);finding.timer=setTimeout(()=>search(0),80)}
+ input.onkeydown=e=>{
+  if(e.key==='Enter'){e.preventDefault();search(e.shiftKey?-1:1)}
+  if(e.key==='Escape'){e.stopPropagation();close()}
+ }
+ box.append(input,count,iconBtn('back','Previous match',()=>search(-1)),iconBtn('forward','Next match',()=>search(1)),iconBtn('stop','Close find',close))
+ show('ask',[innerWidth-436,56],box);panel.dataset.view='find'
+ finding={id:t.id,count};input.focus()
+}
+function servoTools(t){
+ const out=node('pre',''),input=node('input','','field grow'),bar=node('div','','seg')
+ out.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;max-height:50vh;overflow:auto'
+ input.placeholder='Evaluate a JavaScript expression in this page';input.setAttribute('aria-label',input.placeholder)
+ const inspect=mode=>{
+  out.textContent='';send('tools',{id:t.id,mode,expression:mode==='run'?input.value:undefined})
+ }
+ input.onkeydown=e=>{if(e.key==='Enter')inspect('run')}
+ bar.append(btn('Page HTML',()=>inspect('html')),btn('Console messages',()=>inspect('console')))
+ sheet('Servo developer tools',bar,row(input,btn('Run',()=>inspect('run'),'soft')),out)
+ panel.dataset.view='tools';inspect('html')
+}
+async function printServo(data){
+ if($('printPage'))return
+ const page=node('article','');page.id='printPage'
+ // Treat the snapshot as untrusted data, even when it came from our script.
+ try{
+  for(const [tag,text] of JSON.parse(data)){
+   if(typeof text!=='string')continue
+   if(tag==='img'&&/^data:image\/png;base64,/.test(text)){const image=new Image();image.src=text;page.append(image)}
+   else if(typeof tag==='string'&&/^(h[1-6]|p|pre|li|blockquote|figcaption|span|br|tr)$/.test(tag))page.append(node(tag==='tr'?'p':tag,text))
+  }
+ }catch{return toast('Could not prepare this page for printing')}
+ if(!page.childNodes.length)return toast('Nothing to print on this page')
+ document.body.append(page)
+ await Promise.allSettled([...page.querySelectorAll('img')].map(img=>img.decode()))
+ window.addEventListener('afterprint',()=>page.remove(),{once:true})
+ window.print()
+}
 const isDark=()=>privateMode||state.theme==='dark'||state.theme!=='light'&&matchMedia('(prefers-color-scheme:dark)').matches
 const reader=()=>{const t=onPage();if(t)send('reader',{id:t.id,size:state.readerSize,dark:isDark()})}
 // Recording a task: the steps stay on the native side until they are saved.
@@ -1008,8 +1335,7 @@ function record(){
  if(!/^https?:/i.test(t.url||'')||!living.has(t.id)||t.crashed||t.insecure||t.loading){toast('Open the page where the job starts first');return}
  if(privateMode||t.agent){toast(privateMode?'Tasks cannot be recorded in a private window':'An agent is using this tab');return}
  if(t.container!=='default'){toast('Tasks run in the default container. Open the page there to record.');return}
- if(t.servo){toast('Recording a task needs WebView2','Switch',()=>useWeb(t));return}
- recording={id:t.id,steps:1};send('agent-tasks');send('record',{id:t.id,on:true});agentBar();send('page',{id:t.id})
+ recording={id:t.id,steps:1};send('agent-tasks');send('record',{id:t.id,on:true,url:t.url});agentBar();send('page',{id:t.id})
 }
 function cancelRecording(){if(recording){recording=null;send('record',{on:false});agentBar()}}
 function saveRecording(){
@@ -1029,10 +1355,12 @@ function recorded(v){
 }
 // What agents and tasks did in this window: [action, site, time, task].
 function showLog(){
- const out=node('div','')
+ const out=node('div',''),clock=new Intl.DateTimeFormat(undefined,{hour:'2-digit',minute:'2-digit'})
+ const today=new Date().setHours(0,0,0,0)
  let group;for(const [what,site,at,task] of state.log.slice(0,300)){
-  if(group!==day(at))out.append(node('h3',group=day(at)))
-  const r=node('div','','entry logged');r.append(favicon('https://'+site),node('span',what,'grow'),node('span',(task?`Task “${task}” · `:'')+site+' · '+new Date(at).toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'}),'dim'));out.append(r)
+  const label=day(at,today)
+  if(group!==label)out.append(node('h3',group=label))
+  const r=node('div','','entry logged');r.append(favicon('https://'+site),node('span',what,'grow'),node('span',(task?`Task “${task}” · `:'')+site+' · '+(Number.isFinite(at)?clock.format(at):''),'dim'));out.append(r)
  }
  if(!state.log.length)out.append(node('p','Nothing yet. What agents and tasks do in this window is listed here, without the text they type.','empty'))
  const top=node('div','');top.style.cssText='display:flex;justify-content:flex-end;padding-bottom:4px'
@@ -1097,8 +1425,27 @@ function zapped(t,selector){
  toast('Removed from '+h,'Undo',()=>{const now=(state.hidden[h]||[]).filter(s=>s!==selector);if(now.length)state.hidden[h]=now;else delete state.hidden[h];sendHidden();save()})
 }
 const rates=[.5,.75,1,1.25,1.5,1.75,2,2.5,3]
-function rate(to){const t=active();if(t.url)send('rate',{id:t.id,rate:to})}
-const nextRate=step=>{const now=active().rate||1;rate(rates[Math.max(0,Math.min(rates.length-1,rates.indexOf(now)+step))])}
+// During navigation the renderer can still report the previous document's rate.
+function siteRate(t){
+ const h=host(t.url),speed=h?state.speeds[h]:t.rate
+ return rates.includes(speed)?speed:1
+}
+function applyRate(t,to,silent){
+ t.rate=to
+ if(living.get(t.id)===t)send('rate',{id:t.id,rate:to,silent})
+}
+function rate(to){
+ const t=active(),h=host(t.url)
+ if(!t.url||!rates.includes(to))return
+ if(h){
+  if(to===1)delete state.speeds[h];else state.speeds[h]=to
+  for(const other of living.values())if(other!==t&&host(other.url)===h)applyRate(other,to,true)
+  save()
+ }
+ applyRate(t,to,false)
+ const e=panel.querySelector('.pace');if(e)e.textContent=to+'×'
+}
+const nextRate=step=>rate(rates[Math.max(0,Math.min(rates.length-1,rates.indexOf(siteRate(active()))+step))])
 // Agent in this window
 const sendAgents=()=>send('agents',{on:!!state.agents,sites:state.agentSites})
 let asked
@@ -1222,14 +1569,17 @@ function saveTask(){
  send('agent-edit',draft)
 }
 function protect(on){state.extension=on;state.site||=on;save();send('consent',{enabled:on});restartPages()}
-function chooseEngine(web){
+async function chooseEngine(web){
  state.web=web
  // A prepared WebView2 tab can keep a whole second browser running. Keep
  // the extension warm, and leave all real pages (including fallbacks) alone.
  if(web==='servo'&&servoHere&&!state.extension)releasePrepared()
  for(const t of state.tabs)t.web=false
  save()
- for(const t of state.tabs)if(!t.agent&&living.has(t.id)&&!!t.servo!==wantsServo(t))drop(t.id)
+ const changed=state.tabs.filter(t=>!t.agent&&living.has(t.id)&&!!t.servo!==wantsServo(t))
+ for(const id of handoffs.keys())cancelHandoff(id)
+ if(changed.length)await Promise.all(changed.map(t=>switchTab(t)))
+ if(state.web!==web)return
  render()
  if(web!=='servo')send('cool')
  // A quick switch back should not launch a renderer that will immediately
@@ -1365,10 +1715,10 @@ function settings(){
  setting('Tabs','',choice([['vertical','Sidebar'],['horizontal','Top'],['compact','Hidden']],state.layout,later(v=>state.layout=v))),
  node('h3','Search and tabs'),
  setting('Search engine','',pick(Object.entries(engines).map(([k,v])=>[k,v[0]]),state.engine,v=>state.engine=v,'Search engine')),
- setting('Web engine',servoHere?'Servo is an independent engine written in Rust, still experimental. It has no process sandbox yet. Sign-ins stay in Servo, with separate cookies and no saved password autofill. Tasks and agents use WebView2.':'WebView2 is in use. The Servo engine is not part of this copy of SearchIt.',...(servoHere?[choice([['webview','WebView2'],['servo','Servo']],state.web,chooseEngine)]:[])),
+ setting('Web engine',servoHere?'Switching reloads open pages and carries over compatible sign-in cookies within each container. Some sites may ask you to sign in again. Servo is experimental and has no process sandbox or saved password autofill. You can record in either engine. Task playback and agents use WebView2.':'WebView2 is in use. The Servo engine is not part of this copy of SearchIt.',...(servoHere?[choice([['webview','WebView2'],['servo','Servo']],state.web,chooseEngine)]:[])),
  ...(state.webSites.length?[setting('Sites that use WebView2',state.webSites.join(', '),btn('Clear',e=>{state.webSites=[];save();e.target.closest('.set').remove()},'soft'))]:[]),
  ...(privateMode?[]:[setting('Debug log','Keeps load times, video smoothness, memory use, errors and the names of the sites you open in a file on this PC, to find what needs fixing. Nothing is sent anywhere. Private windows are never recorded, and clearing your history deletes it.',btn('Show file',()=>send('debug-file'),'soft'),choice(onOff,state.debug!==false,prefs('debug')))]),
- setting('Put unused tabs to sleep','Frees memory. Sleeping tabs reload when opened. Tabs holding text you typed stay awake.',pick([[5,'After 5 minutes'],[15,'After 15 minutes'],[30,'After 30 minutes'],[60,'After 1 hour'],[1440,'After 1 day']],state.minutes,v=>state.minutes=+v,'Sleep after')),
+ setting('Put unused tabs to sleep','Frees memory. Sleeping tabs return to your scroll and media position when possible. Tabs holding text you typed stay awake.',pick([[5,'After 5 minutes'],[15,'After 15 minutes'],[30,'After 30 minutes'],[60,'After 1 hour'],[1440,'After 1 day']],state.minutes,v=>state.minutes=+v,'Sleep after')),
  setting('Archive unused tabs','Moves sleeping tabs you have not opened for a while to Library → Archive. Pinned tabs stay.',pick([[0,'Never'],[7,'After 1 week'],[14,'After 2 weeks'],[30,'After 1 month']],state.archiveDays,v=>state.archiveDays=+v,'Archive after')),
  setting('Mini player','Keeps a playing video in a small window when you switch tabs.',choice(onOff,state.mini!==false,v=>{state.mini=v;save()})),
  node('h3','Default browser and updates'),...aboutRows(),
@@ -1378,7 +1728,10 @@ function settings(){
  setting('Site permissions','Camera, microphone, location, notifications and sound, per site.',btn('Review',allSites,'soft')),
  ...(state.extension&&state.web!=='servo'?[]:[setting('Full ad blocking','Uses the same filter lists as uBlock Origin, also inside pages and videos, and refreshes them once a day. Off leaves basic blocking of ads and trackers. Switching reloads your tabs.',choice(onOff,state.full,blockFully))]),
  setting('uBlock Origin extension','Blocks with the original extension instead, for its own dashboard and custom rules. Pages load slower. Switching reloads your tabs'+(state.site?'.':' and signs you out of sites.'),choice([[false,'Off'],[true,'On']],!!state.extension,protect)),
- ...(state.extension?[setting('uBlock Origin dashboard','Filter lists, rules and trusted sites.',btn('Open',()=>{if(!active().ubo){toast('Open a page first');return}hide();nav('ubo')},'soft'))]:[]),
+ ...(state.extension?[setting('uBlock Origin dashboard','Filter lists, rules and trusted sites for WebView2.',btn('Open',()=>{
+  if(active().servo){fresh('about:blank');active().dashboard=true;return}
+  if(!active().ubo){toast('Open a page first');return}hide();nav('ubo')
+ },'soft'))]:[]),
  setting('Prefer encrypted connections','Tries the encrypted version of every site first, and asks before it opens a site that has none. Devices on your own network are left alone.',choice(onOff,state.encrypt!==false,prefs('encrypt'))),
  setting('Clear browsing data','History, cached files, cookies. From the last hour up to everything.',btn('Choose…',clearSheet,'soft')),
  node('h3','Passwords'),
@@ -1400,8 +1753,8 @@ function menu(){
  const at=below($('menu'))
  const k=state.keys,z=node('div','','zoom'),url=active().url
  z.append(node('span','Zoom','grow'),iconBtn('min','Zoom out',()=>zoom(-1)),btn(Math.round((state.zoom[zoomKey(active())]||1)*100)+'%',()=>zoom(0),'now'),iconBtn('plus','Zoom in',()=>zoom(1)))
- const v=node('div','','zoom');v.append(node('span','Video speed','grow'),iconBtn('min','Slower',()=>nextRate(-1)),btn((active().rate||1)+'×',()=>rate(1),'pace'),iconBtn('plus','Faster',()=>nextRate(1)));v.children[2].style.width='56px'
- list(at,['search','Command bar',actions.Command,k.Command],'-',['plus','New tab',actions.New,k.New],['box','New container tab',newContainer],['mask','New private window',actions.Private,k.Private],['undo','Reopen closed tab',reopen,k.Reopen],['folder','Open file',actions.Open,k.Open],'-',url&&['search','Find in page',find,'F'],url&&['print','Print',print,'P'],url&&['reader','Reader mode',reader],url&&'-',url&&z,url&&v,url&&'-',
+ const v=node('div','','zoom');v.append(node('span','Video speed','grow'),iconBtn('min','Slower',()=>nextRate(-1)),btn(siteRate(active())+'×',()=>rate(1),'pace'),iconBtn('plus','Faster',()=>nextRate(1)));v.children[2].style.width='56px';v.children[2].title='Reset speed for this site';v.title='Speed is remembered for this site'
+ list(at,['search','Command bar',actions.Command,k.Command],'-',['plus','New tab',actions.New,k.New],['box','New container tab',newContainer],['mask','New private window',actions.Private,k.Private],['undo','Reopen closed tab',reopen,k.Reopen],['folder','Open file',actions.Open,k.Open],'-',url&&['copy','Copy clean link',()=>copyLink(url)],url&&['search','Find in page',find,'F'],url&&['print','Print',print,'P'],url&&['reader','Reader mode',reader],url&&'-',url&&z,url&&v,url&&'-',
  ['split',shown().length>1?'Close split view':'Split view',split,k.Split],shown().length>1&&base().length<4&&['plus','Add a page to the split',splitMenu],['peek','Preview a page',actions.Glance,k.Glance],['pip','Picture in picture',()=>{if(living.has(state.active))nav('pip')}],url&&['zap','Remove an element',zap],['side',state.layout==='compact'?'Show sidebar':'Hide sidebar',actions.Compact,k.Compact],'-',
  ['star','Bookmarks',()=>library('bookmarks')],['clock','History',actions.History,k.History],['save','Downloads',actions.Downloads,k.Downloads],['robot','Tasks',showTasks],'-',url&&servoHere&&state.web==='servo'&&!active().agent&&['move',active().servo?'Open this site with WebView2':'Open this site with Servo',()=>{const t=active();if(t.servo)useWeb(t);else useServo(t)}],url&&['code','Developer tools',()=>nav('tools')],['gear','Settings',settings])
 }
@@ -1432,7 +1785,14 @@ $('retreat').onclick=()=>{
 }
 $('proceed').onclick=()=>{const {url}=active().insecure;send('insecure',{host:new URL(url).hostname});open(url)}
 $('dismiss').onclick=()=>{dismiss();render()}
-$('keep').onclick=()=>{const t=peek;peek=null;state.tabs.push(t);select(t.id)}
+$('keep').onclick=()=>{
+ const t=peek;if(!t)return
+ peek=null
+ // If the preview is still loading, its eventual load event records the visit.
+ if(t.previewed===t.url&&!t.insecure)visited(t)
+ delete t.previewed
+ state.tabs.push(t);select(t.id)
+}
 $('min').onclick=()=>send('minimize')
 $('max').onclick=()=>send('maximize')
 $('close').onclick=()=>leave(()=>{flush();send('exit')})
@@ -1502,14 +1862,17 @@ function prepareBlank(now=false){
    expirePrepared(id)
  },now?0:75)
 }
-function matches(q){
- const results=[],seen=new Set()
+function entryText(entry){
+ let key=searchText.get(entry)
+ if(key===undefined){key=(entry[0]+' '+entry[1]).toLowerCase();searchText.set(entry,key)}
+ return key
+}
+function matches(q,exclude){
+ const results=[],seen=new Set(exclude)
  if(!q)return results
  for(const list of [state.bookmarks,state.history]){
    for(const entry of list){
-     let key=searchText.get(entry)
-     if(key===undefined){key=(entry[0]+' '+entry[1]).toLowerCase();searchText.set(entry,key)}
-     if(!key.includes(q)||seen.has(entry[1]))continue
+     if(!entryText(entry).includes(q)||seen.has(entry[1]))continue
      results.push(entry);seen.add(entry[1])
      if(results.length===7)return results
    }
@@ -1578,14 +1941,59 @@ onresize=()=>{
  if(layoutWidth===innerWidth&&layoutHeight===innerHeight&&layoutScale===devicePixelRatio&&mode()===renderedMode)return
  if(active())mode()===renderedMode?layout():render()
 }
+// A title may arrive long after other tabs have loaded. Track the exact visit,
+// without keeping history entries alive after the user removes them.
+const lastVisit=new WeakMap()
 function visited(t){
  if(privateMode||!/^https?:/i.test(t.url))return
- state.history=[[t.title||pretty(t.url),t.url,Date.now()],...state.history.filter(b=>b[1]!==t.url)].slice(0,2000)
+ if(t===peek){t.previewed=t.url;return}
+ const history=state.history,entry=[t.title||pretty(t.url),t.url,Date.now()]
+ const i=history.findIndex(b=>b[1]===t.url)
+ if(i===0)history[0]=entry
+ else{
+  if(i>0)history.splice(i,1)
+  history.unshift(entry)
+ }
+ if(history.length>2000)history.length=2000
+ lastVisit.set(t,new WeakRef(entry))
+}
+// Invalidate the whole failed set before rendering. Otherwise layout can
+// reopen a sibling pane while we are still handling the same process exit.
+function failedPages(ids,servo){
+ let changed=false,focused=null
+ for(const id of ids){
+  if(!servo&&warmId===id){clearTimeout(expireTimer);warmId=null}
+  const t=living.get(id)
+  if(!t||!!t.servo!==servo)continue
+  if(t===active())focused=t
+  if(t===peek)peek=null
+  cancelHandoff(id);delete t.sleepRequest
+  living.delete(id)
+  t.crashed=true;t.loading=t.mini=t.audio=t.muted=false
+  changed=true
+ }
+ if(!changed)return
+ if(recording&&ids.includes(recording.id)&&!living.has(recording.id))cancelRecording()
+ if(focused&&full){full=false;send('fullscreen',{on:false})}
+ previousLayout=null;render()
+ if(focused&&servo)toast('Servo stopped working','Open in WebView2',()=>{
+  if(focused===active()&&focused.crashed)useWeb(focused,focused.url,false)
+ })
 }
 window.receive=([type,i,value,flag,extra,site,servo])=>{
+ if(type==='web-exited'||type==='servo-exited'){failedPages(i,type==='servo-exited');return}
+ if(type==='handoff'){
+  const job=handoffs.get(i)
+  if(job&&job.token===value)job.finish(flag)
+  return
+ }
  if(type==='init'){
  servoHere=servo
  if(i)state={...state,...i,keys:{...defaults,...i.keys}}
+ state.splits=Object.assign(Object.create(null),state.splits)
+ state.speeds=Object.assign(Object.create(null),state.speeds)
+ pruneSplits()
+ setSpace(state.space)
  // Older versions automatically pinned sign-in pages and failed videos to WebView2.
  if(!state.servoLogin){
   state.webSites=state.webSites.filter(h=>!/(^accounts\.google\.com|(?:^|\.)youtube\.com)\.?$/i.test(h))
@@ -1627,9 +2035,10 @@ window.receive=([type,i,value,flag,extra,site,servo])=>{
  if(type==='window'){paint($('max'),i?'restore':'max');$('max').title=i?'Restore':'Maximize';return}
  if(type==='profiles'){profiles=i;panel.querySelector('[data-profiles]')?.replaceWith(importRow());layout();return}
  if(type==='key'){
+  if((i==='F'||i==='P')&&!Object.values(state.keys).includes(i)){if(i==='F')find();else print();return}
   if(i==='F11'){full=!full;send('fullscreen',{on:full});layout();return}
   if(/^(Shift\+)?\+$|^[-0]$/.test(i)){zoom(i==='-'?-1:i==='0'?0:1);return}
-  if(/^\d$/.test(i)){const tabs=[...local().filter(t=>t.pin),...local().filter(t=>!t.pin)],t=i==='9'?tabs.at(-1):tabs[i-1];if(t)select(t.id);return}
+  if(/^\d$/.test(i)){const tabs=stripState.order,t=i==='9'?tabs.at(-1):tabs[i-1];if(t)select(t.id);return}
   if(/Tab$/.test(i)){cycle(i==='Tab'?1:-1);return}
   const name=Object.keys(state.keys).find(k=>state.keys[k]===i);actions[name]?.();return
  }
@@ -1663,8 +2072,11 @@ window.receive=([type,i,value,flag,extra,site,servo])=>{
    // Older helpers report a password field as a failure. Never reload a sign-in.
    if(value.broken==='sign-in')return
    const url=t.url
-   if(value.broken==='crash'){drop(t.id);t.crashed=true;t.loading=false;render()}
-   const why={video:'Playback stopped in Servo',blank:'This page looks blank in Servo',crash:'Servo stopped working'}[value.broken]
+   if(value.broken==='crash'){
+    if(t.servo){send('drop',{id:i});failedPages([i],true)}
+    return
+   }
+   const why={video:'Playback stopped in Servo',blank:'This page looks blank in Servo'}[value.broken]
    if(t===active()||t===peek)toast(why||'This page may need WebView2','Open in WebView2',()=>{
     if(t.url!==url||!(t===active()||t===peek))return
     t.goOn=value.at>0&&{url,at:value.at}
@@ -1674,6 +2086,19 @@ window.receive=([type,i,value,flag,extra,site,servo])=>{
   }
   if(value.file){fresh();const n=active();n.web=true;n.url=value.file;render();return}
   if(value.needs){toast(value.needs+' needs WebView2','Switch',()=>useWeb(t));return}
+  if('prompt' in value){
+   const answer=t===active()?window.prompt(host(t.url)+' says\n'+value.prompt,value.default):null
+   send('prompt',{id:i,answer});return
+  }
+  if(value.toolError){toast(value.toolError);return}
+  if('found' in value){if(finding?.id===i&&value.request===findRequest){finding.count.textContent=value.found;layout()}return}
+  if('printPage' in value){if(t===active())printServo(value.printPage);return}
+  if('inspection' in value){
+   if(t===active()&&!panel.hidden&&panel.dataset.view==='tools'){
+    const out=panel.querySelector('pre');out.textContent=value.inspection||'No output';out.scrollTop=0;layout()
+   }
+   return
+  }
   if('reader' in value){
    const r=value.reader
    if(!r||r.error){if(r)toast('No article found on this page');return}
@@ -1682,20 +2107,17 @@ window.receive=([type,i,value,flag,extra,site,servo])=>{
    return
   }
   // Clicking into a page of the split makes it the one the toolbar controls.
-  if(value.focus){if(t!==active()&&!peek&&shown().includes(t)){active().used=t.used=Date.now();state.active=t.id;render()}return}
-  if('zap' in value){zapped(t,value.zap);return}
+  if(value.focus){if(t!==active()&&!peek&&shown().includes(t)){delete t.sleepRequest;active().used=t.used=Date.now();state.active=t.id;render()}return}
+  if('zap' in value){if(!('zapHost' in value)||value.zapHost?.replace(/^www\./,'')===host(t.url))zapped(t,value.zap);return}
   if('videos' in value){
-   if(!value.videos){toast('No video or sound on this page');return}
-   t.rate=value.rate;const e=panel.querySelector('.pace');if(!panel.hidden&&e)e.textContent=t.rate+'×';else toast('Speed '+t.rate+'×')
+   if(t===active()&&value.rate===t.rate){
+    if(!value.videos)toast('No video or audio here. Speed set to '+t.rate+'×')
+    else if(panel.hidden||!panel.querySelector('.pace'))toast('Speed '+t.rate+'×')
+   }
    return
   }
-  if(value.loading)t.rate=1
-  if(value.crashed){
-   if(value.exited||recording?.id===t.id)cancelRecording()
-   for(const o of value.exited?state.tabs.filter(o=>living.has(o.id)):[t]){living.delete(o.id);o.crashed=true;o.loading=false}
-   if(t===peek)peek=null
-   previousLayout=null;full=false;render();return
-  }
+  if(value.loading)delete t.sleepRequest
+  if(value.crashed){failedPages([i],false);return}
   if('full' in value){if(t===active()){full=value.full;send('fullscreen',{on:full});layout()}return}
   if(value.icon){
    const h=host(t.url);if(!h)return
@@ -1722,10 +2144,11 @@ window.receive=([type,i,value,flag,extra,site,servo])=>{
   updateRow(t);if(t===active())toolbar()
   return
  }
- if(type==='idle'){if(unused(t)){hibernate(t);updateRow(t);save()}return}
+ if(type==='idle'){finishSleep(t,value);return}
  if(type==='popup'){fresh(value,t.container);if(t.group)join(active(),t.group);return}
  if(type==='extension'){
    t.ubo=value
+   if(t.dashboard){delete t.dashboard;if(value)send('ubo',{id:i});else toast('uBlock Origin is unavailable')}
    if(t===active())toolbar()
    return
  }
@@ -1733,7 +2156,11 @@ window.receive=([type,i,value,flag,extra,site,servo])=>{
    // An agent's tab gets its title before its first address.
    if(!t.url&&(!t.agent||/^about:|^$/.test(value))||t.title===value)return
    t.title=value
-   if(state.history[0]?.[1]===t.url)state.history[0]=[value,...state.history[0].slice(1)]
+   const entry=lastVisit.get(t)?.deref()
+   if(entry&&entry[1]===t.url){
+    entry[0]=value||pretty(t.url)
+    searchText.delete(entry)
+   }
    updateRow(t)
    if(t===peek)$('glance').querySelector('span').textContent=value
    save()
@@ -1741,7 +2168,15 @@ window.receive=([type,i,value,flag,extra,site,servo])=>{
  }
  if(type==='loaded'){
  if(/^(https?|file):\/\//i.test(value)){
-  t.url=value;if(t!==peek)visited(t)
+  t.url=value;visited(t)
+  const speed=state.speeds[host(value)]
+  t.rate=1
+  if(rates.includes(speed))applyRate(t,speed,true)
+  if(t.resume){
+   const {url,x,y,at,index,video,duration}=t.resume
+   if(url===value)send('resume',{id:t.id,url,x,y,at,index,video,duration})
+   delete t.resume
+  }
   // A video that got stuck in Servo goes on from the same place.
   if(t.goOn&&!t.servo){if(t.goOn.url===value)send('seek',{id:t.id,at:t.goOn.at});t.goOn=null}
  }
@@ -1753,7 +2188,8 @@ setTimeout(autoCheck,10000);setInterval(autoCheck,864e5)
 setTimeout(refreshLists,15000);setInterval(refreshLists,36e5)
 // The choice happens in Windows Settings, so look again on return.
 onfocus=()=>{if(aboutOpen())send('about')}
-const unused=(t,visible=shown(),now=Date.now())=>t!==peek&&!visible.includes(t)&&t.id!==recording?.id&&!t.agent&&!t.audio&&living.get(t.id)===t&&now-t.used>state.minutes*60000
+const idleSince=t=>Math.max(t.used||0,t.hiddenAt||0)
+const unused=(t,visible=shown(),now=Date.now())=>t!==peek&&!visible.includes(t)&&t.id!==recording?.id&&!t.agent&&!t.audio&&living.get(t.id)===t&&now-idleSince(t)>state.minutes*60000
 let sleepTimer,sleepAt=Infinity
 function scheduleSleepCheck(ms=30000){
  if(!living.size||Date.now()+ms>=sleepAt)return
@@ -1769,8 +2205,8 @@ function sleepUnused(){
  let nextCheck=Infinity
  for(const t of living.values()){
   if(t===peek||visible.includes(t)||t.agent)continue
-  const left=t.used+state.minutes*60000-now
-  if(unused(t,visible,now))send('sleep',{id:t.id})
+  const left=idleSince(t)+state.minutes*60000-now
+  if(unused(t,visible,now))hibernate(t,true)
   // Retry protected pages at the old interval. Leave future deadlines alone.
   nextCheck=Math.min(nextCheck,left>0?left+1:30000)
  }

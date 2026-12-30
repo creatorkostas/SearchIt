@@ -76,12 +76,92 @@ fn ask(window: &Window, text: &str, buttons: MESSAGEBOX_STYLE) -> bool {
     let title = HSTRING::from("This page says");
     unsafe { MessageBoxW(Some(hwnd(window)), &text, &title, buttons) == IDOK }
 }
-/// Answers a page, or names what only WebView2 can do.
-pub fn show(
-    window: &Window,
-    corner: euclid::Vector2D<i32, DevicePixel>,
-    control: EmbedderControl,
-) -> Option<&'static str> {
+fn files(window: &Window, picker: &FilePicker) -> Option<Vec<std::path::PathBuf>> {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf};
+    use windows_sys::Win32::{
+        System::Com::CoTaskMemFree,
+        UI::{Controls::Dialogs::*, Shell::*},
+    };
+    let owner = hwnd(window).0;
+    let mut buffer = vec![0u16; 65536];
+    if picker.select_directory() {
+        let title = HSTRING::from(
+            "Choose a folder to upload. This shares all files inside it with the page.",
+        );
+        let mut name = [0u16; 260];
+        // SAFETY: all buffers live through this modal call. Free the PIDL
+        // allocated by the shell even when it has no filesystem path.
+        unsafe {
+            let dialog = BROWSEINFOW {
+                hwndOwner: owner,
+                pszDisplayName: name.as_mut_ptr(),
+                lpszTitle: title.as_ptr(),
+                ulFlags: BIF_RETURNONLYFSDIRS,
+                ..std::mem::zeroed()
+            };
+            let item = SHBrowseForFolderW(&dialog);
+            if item.is_null() {
+                return None;
+            }
+            let ok = SHGetPathFromIDListEx(item, buffer.as_mut_ptr(), buffer.len() as u32, 0);
+            CoTaskMemFree(item.cast());
+            if ok == 0 {
+                return None;
+            }
+        }
+    } else {
+        let patterns = picker
+            .filter_patterns()
+            .iter()
+            .filter(|p| {
+                !p.0.is_empty() && p.0.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.')
+            })
+            .map(|p| format!("*.{}", p.0))
+            .collect::<Vec<_>>()
+            .join(";");
+        let mut filter = String::new();
+        if !patterns.is_empty() {
+            filter = format!("Accepted files\0{patterns}\0");
+        }
+        filter.push_str("All files\0*.*\0\0");
+        let filter: Vec<u16> = filter.encode_utf16().collect();
+        // SAFETY: zero is the default for unused dialog fields. Windows writes
+        // at most nMaxFile code units into the live selection buffer.
+        unsafe {
+            let mut dialog = OPENFILENAMEW {
+                lStructSize: size_of::<OPENFILENAMEW>() as u32,
+                hwndOwner: owner,
+                lpstrFilter: filter.as_ptr(),
+                lpstrFile: buffer.as_mut_ptr(),
+                nMaxFile: buffer.len() as u32,
+                Flags: OFN_EXPLORER
+                    | OFN_NOCHANGEDIR
+                    | OFN_FILEMUSTEXIST
+                    | OFN_PATHMUSTEXIST
+                    | if picker.allow_select_multiple() {
+                        OFN_ALLOWMULTISELECT
+                    } else {
+                        0
+                    },
+                ..std::mem::zeroed()
+            };
+            if GetOpenFileNameW(&mut dialog) == 0 {
+                return None;
+            }
+        }
+    }
+    // Explorer returns a single full path, or a folder followed by basenames.
+    let mut parts = buffer
+        .split(|c| *c == 0)
+        .take_while(|s| !s.is_empty())
+        .map(|s| PathBuf::from(OsString::from_wide(s)));
+    let first = parts.next()?;
+    let paths: Vec<_> = parts.map(|name| first.join(name)).collect();
+    Some(if paths.is_empty() { vec![first] } else { paths })
+}
+
+/// Answers native menus and dialogs. Text prompts go to the shell.
+pub fn show(window: &Window, corner: euclid::Vector2D<i32, DevicePixel>, control: EmbedderControl) {
     match control {
         EmbedderControl::SelectElement(mut list) => {
             let chosen = list.selected_options();
@@ -129,9 +209,11 @@ pub fn show(
             });
             let lines = lines.collect::<Vec<_>>();
             let action =
-                menu(window, list.position().min + corner, &lines).and_then(|i| match &list.items()[i] {
-                    ContextMenuItem::Item { action, .. } => Some(*action),
-                    ContextMenuItem::Separator => None,
+                menu(window, list.position().min + corner, &lines).and_then(|i| {
+                    match &list.items()[i] {
+                        ContextMenuItem::Item { action, .. } => Some(*action),
+                        ContextMenuItem::Separator => None,
+                    }
                 });
             match action {
                 Some(action) => list.select(action),
@@ -149,21 +231,38 @@ pub fn show(
                 dialog.dismiss();
             }
         }
-        EmbedderControl::SimpleDialog(SimpleDialog::Prompt(dialog)) => {
-            dialog.dismiss();
-            return Some("Answering this question");
+        EmbedderControl::FilePicker(mut picker) => {
+            if let Some(paths) = files(window, &picker) {
+                picker.select(&paths);
+                picker.submit();
+            } else {
+                picker.dismiss();
+            }
         }
-        EmbedderControl::FilePicker(picker) => {
-            picker.dismiss();
-            return Some("Choosing files");
-        }
-        EmbedderControl::ColorPicker(picker) => {
+        EmbedderControl::ColorPicker(mut picker) => {
+            use windows_sys::Win32::UI::Controls::Dialogs::*;
+            let mut palette = [0u32; 16];
+            // SAFETY: the color chooser borrows the palette only during the call.
+            unsafe {
+                let mut dialog = CHOOSECOLORW {
+                    lStructSize: size_of::<CHOOSECOLORW>() as u32,
+                    hwndOwner: hwnd(window).0,
+                    rgbResult: picker
+                        .current_color()
+                        .map_or(0, |c| u32::from_le_bytes([c.red, c.green, c.blue, 0])),
+                    lpCustColors: palette.as_mut_ptr(),
+                    Flags: CC_FULLOPEN | CC_RGBINIT,
+                    ..std::mem::zeroed()
+                };
+                if ChooseColorW(&mut dialog) != 0 {
+                    let [red, green, blue, _] = dialog.rgbResult.to_le_bytes();
+                    picker.select(Some(RgbColor { red, green, blue }));
+                }
+            }
             picker.submit();
-            return Some("Choosing a colour");
         }
         _ => {}
     }
-    None
 }
 /// The icon of a site as a PNG file.
 pub fn png(icon: &Image) -> Option<Vec<u8>> {

@@ -6099,9 +6099,10 @@ checksum = "1c107b6f4780854c8b126e228ea8869f4d7b71260f962fefb57b996b8959ba6b"
 
 [[package]]
 name = "searchit-servo"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "adblock",
+ "cookie 0.18.3",
  "dpi",
  "euclid",
  "image",
@@ -6110,8 +6111,10 @@ dependencies = [
  "rustls",
  "serde_json",
  "servo",
+ "servo-media-mediafoundation",
  "url",
  "windows",
+ "windows-sys 0.59.0",
  "winit",
  "winresource",
 ]
@@ -9708,6 +9711,15 @@ name = "windows-sys"
 version = "0.52.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "282be5f36a8ce781fad8c8ae18fa3f9beff57ec1b52cb3de0789201425d9a33d"
+dependencies = [
+ "windows-targets",
+]
+
+[[package]]
+name = "windows-sys"
+version = "0.59.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1e38bc4d79ed67fd075bcc251a1c39b32a1776bbe92e5bef1f0bf1f8c531853b"
 dependencies = [
  "windows-targets",
 ]

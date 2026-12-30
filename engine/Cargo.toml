@@ -1,7 +1,7 @@
 # The Servo engine as a separate program, so SearchIt itself builds without it.
 [package]
 name = "searchit-servo"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 
 [workspace]
@@ -9,6 +9,7 @@ edition = "2024"
 [dependencies]
 # The same version and features as SearchIt, whose compiled lists this reads.
 adblock = { version = "=0.13.10", default-features = false, features = ["css-validation", "embedded-domain-resolver", "full-regex-handling"] }
+cookie = "0.18"
 dpi = "0.1"
 euclid = "0.22"
 image = { version = "0.25", default-features = false, features = ["png"] }
@@ -16,12 +17,14 @@ keyboard-types = "0.8.3"
 log = "0.4"
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs"] }
 serde_json = "1"
+servo-media-mediafoundation = { path = "../servo/components/media/backends/mediafoundation" }
 # Drawn through Direct3D (no-wgl): Windows can stop showing OpenGL windows, whatever the driver answers.
 # No GStreamer: it is a separate runtime. Video plays through Windows' own Media Foundation.
 servo = { path = "../servo/components/servo", default-features = false, features = ["aws-lc-rs", "bundled", "brotli-compression-stream", "clipboard", "harfrust", "js_jit", "no-wgl", "subtlecrypto", "webgl"] }
 url = "2"
 windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_System_SystemInformation", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 winit = "0.30.13"
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_Controls_Dialogs", "Win32_UI_Shell_Common", "Win32_System_Com"] }
 
 [build-dependencies]
 winresource = "0.1"
