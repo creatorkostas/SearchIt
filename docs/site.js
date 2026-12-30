@@ -115,13 +115,13 @@ find('#guide').innerHTML = `
     <div><h2>Make room for <em>your tabs.</em></h2>
       <p>Plan a trip in one workspace and keep work in another. SearchIt remembers both when you restart.</p>
       <a class="text-link" href="#preview" id="showSplit">See split view ${icon('up')}</a>
-      <a class="text-link" href="#tools">Explore upcoming tools ${icon('down')}</a>
+      <a class="text-link" href="#tools">Explore browser tools ${icon('down')}</a>
     </div>
     <div>${questions(features, true)}</div>
   </section>
   <section class="section wrap" id="tools">
-    <div><h2>Browser tools <em>in development.</em></h2>
-      <p>These features are newer than the v0.2.0 downloads. In a development build, open <strong>Menu → Browser tools</strong> or press <kbd>Ctrl</kbd> + <kbd>K</kbd> and type a tool name.</p>
+    <div><h2>New tools for <em>everyday browsing.</em></h2>
+      <p>In v0.2.1, open <strong>Menu → Browser tools</strong> or press <kbd>Ctrl</kbd> + <kbd>K</kbd> and type a tool name.</p>
       <a class="text-link" href="https://github.com/creatorkostas/SearchIt#browser-tools">Read the tools guide ${icon('right')}</a>
     </div>
     <div>${questions(browserTools, true)}</div>

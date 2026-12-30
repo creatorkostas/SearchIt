@@ -1,7 +1,7 @@
 # The Servo engine as a separate program, so SearchIt itself builds without it.
 [package]
 name = "searchit-servo"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 
 [workspace]

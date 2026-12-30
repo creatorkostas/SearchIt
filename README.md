@@ -10,7 +10,7 @@ SearchIt is a Windows browser for everyday browsing and AI agents. Organize tabs
 
 SearchIt is written in Rust. It uses Microsoft Edge WebView2 by default. Both Windows downloads include the experimental [SearchIt fork of Servo](https://github.com/creatorkostas/servo). Switch engines in **Settings → Web engine**.
 
-**In development** · [Nine new browser tools and controls](#browser-tools) are available in this source tree. The published v0.2.0 downloads predate these changes.
+**New in v0.2.1** · [Explore nine new browser tools and controls](#browser-tools), including workspace snapshots, tab previews and search across open pages.
 
 ## Features
 
@@ -162,7 +162,7 @@ If you turn on the uBlock Origin extension, SearchIt lets the extension initiali
 
 ## Browser tools
 
-In a [build from this source tree](#build-from-source), open **Menu → Browser tools**, or press **Ctrl+K** and type a tool name. The split controls and tab previews work directly in the tab strip and page area.
+Open **Menu → Browser tools**, or press **Ctrl+K** and type a tool name. The split controls and tab previews work directly in the tab strip and page area.
 
 - **Browser task manager** shows CPU and working memory by process. The first CPU reading takes two seconds. Tabs can share a process. Select a tab to switch to it, put a background tab to sleep or close a tab.
 - **Memory saver** can shorten the normal sleep delay to three minutes at 80% system RAM use and one minute at 90%. It checks up to four additional idle tabs at a time. Adaptive sleep is opt-in. Add sites to **Never sleep automatically** to exempt them from both automatic modes.
