@@ -396,11 +396,27 @@ function showThumb(data){
  img.alt='Page preview';img.src=data
  previewCard.prepend(img)
 }
-function gotThumbnail(t,v){
+async function gotThumbnail(t,v){
  if(v.token!==t.previewToken)return
- delete t.previewToken
- if(!state.previews||typeof v.thumbnail!=='string'||!v.thumbnail||v.thumbnail.length>900000)return
- const data='data:image/'+(t.servo?'png':'jpeg')+';base64,'+v.thumbnail
+ let data
+ try{
+  if(!state.previews||typeof v.thumbnail!=='string'||!v.thumbnail||v.thumbnail.length>(t.servo?900000:4000000))return
+  data='data:image/'+(t.servo?'png':'jpeg')+';base64,'+v.thumbnail
+  if(!t.servo){
+   const img=new Image()
+   img.src=data
+   await img.decode()
+   // Navigation or closing the tab can invalidate this capture during decode.
+   if(t.previewToken!==v.token||!state.previews)return
+   const scale=Math.min(320/img.naturalWidth,400/img.naturalHeight,1)
+   const canvas=document.createElement('canvas')
+   canvas.width=Math.max(1,Math.round(img.naturalWidth*scale))
+   canvas.height=Math.max(1,Math.round(img.naturalHeight*scale))
+   canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height)
+   data=canvas.toDataURL('image/jpeg',.65)
+  }
+ }catch{return}
+ finally{if(t.previewToken===v.token)delete t.previewToken}
  previewCache.delete(t.id)
  // Encoded PNG sizes vary considerably. Bound the total ASCII payload as
  // well as the entry count, including after clearing history or preferences.

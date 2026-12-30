@@ -188,6 +188,7 @@ struct Page {
     /// Taken when the page closes. The view holds this page too, so neither would ever be freed.
     view: RefCell<Option<WebView>>,
     load: Cell<u32>,
+    middle_click: Cell<Option<Instant>>,
     tools: tools::Tools,
     prompt: RefCell<Option<PromptDialog>>,
     recorder: RefCell<Option<InteractionRecorder>>,
@@ -602,6 +603,7 @@ impl App {
             canvas: canvas.clone(),
             view: RefCell::default(),
             load: Cell::new(0),
+            middle_click: Cell::new(None),
             tools: Default::default(),
             prompt: Default::default(),
             recorder: Default::default(),
@@ -964,6 +966,9 @@ impl Canvas {
                     true => MouseButtonAction::Down,
                     false => MouseButtonAction::Up,
                 };
+                page.middle_click.set(
+                    (!down && button == MouseButton::Auxiliary).then(Instant::now),
+                );
                 let click = MouseButtonEvent::new(action, button, at.into());
                 page.input(InputEvent::MouseButton(click));
             }
@@ -1218,7 +1223,9 @@ impl WebViewDelegate for Page {
                 .context
                 .offscreen_context(PhysicalSize::new(1, 1)),
         );
-        let popup = Rc::new(Popup(self.id, self.app.clone()));
+        // Capture the gesture before the popup starts its asynchronous load.
+        let background = self.middle_click.take().is_some_and(|at| at.elapsed() < Duration::from_secs(1));
+        let popup = Rc::new(Popup(self.id, self.app.clone(), background));
         let view = request.builder(context).delegate(popup).build();
         app.popups.borrow_mut().push((self.id, view));
     }
@@ -1275,7 +1282,7 @@ impl WebViewDelegate for Warm {
     }
 }
 /// A new window, which lives until its first request tells the address.
-struct Popup(u64, Weak<App>);
+struct Popup(u64, Weak<App>, bool);
 impl WebViewDelegate for Popup {
     fn load_web_resource(&self, _: WebView, load: WebResourceLoad) {
         if load.request.is_for_main_frame && matches!(load.request.url.scheme(), "http" | "https") {
@@ -1285,7 +1292,7 @@ impl WebViewDelegate for Popup {
                 .and_then(|app| app.pages.borrow().get(&self.0)?.view().url());
             emit(
                 self.0,
-                json!({"popup":load.request.url.as_str(),"opener":opener.as_ref().map(Url::as_str)}),
+                json!({"popup":load.request.url.as_str(),"opener":opener.as_ref().map(Url::as_str),"background":self.2}),
             );
             cancel(load);
             if let Some(app) = self.1.upgrade() {

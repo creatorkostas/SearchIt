@@ -58,7 +58,7 @@ header .icon{width:34px;height:34px;justify-content:center;padding:0}
 #bar::after{content:'';position:absolute;inset:0;width:35%;background:var(--accent);border-radius:2px;animation:run 1.1s infinite ease-in-out}
 @keyframes run{from{translate:-100%}to{translate:300%}}
 /* Sidebar */
-#side{position:fixed;left:0;top:48px;bottom:0;width:240px;padding:2px 8px 8px 10px;display:flex;flex-direction:column;gap:6px}
+#side{position:fixed;left:0;top:48px;bottom:0;width:var(--sidebar,240px);padding:2px 8px 8px 10px;display:flex;flex-direction:column;gap:6px}
 #side.float{z-index:4;left:8px;top:52px;bottom:8px;padding:8px;border:1px solid var(--line);border-radius:12px;background:linear-gradient(168deg,var(--top),var(--low))}
 #edge{position:fixed;left:0;top:60px;bottom:12px;width:8px;z-index:3}
 #space{font-weight:600;font-size:13.5px;align-self:flex-start;max-width:100%}#space svg{width:13px;height:13px;opacity:.6}
@@ -68,7 +68,7 @@ header .icon{width:34px;height:34px;justify-content:center;padding:0}
 .tab:hover{background:var(--hover)}
 .tab.active{background:var(--lift);box-shadow:0 1px 2px var(--shade)}
 .tab button:hover{background:none}
-.tab .main{flex:1;height:36px;overflow:hidden}
+.tab .main{flex:1;height:var(--tab-height,36px);overflow:hidden}
 .tab .main:active{scale:none}
 .tab .mini{width:24px;height:24px;padding:0;justify-content:center;border-radius:6px;margin-right:6px;color:var(--dim)}
 .tab .mini:hover{background:var(--press);color:var(--ink)}.tab .mini svg{width:13px;height:13px}
@@ -99,7 +99,7 @@ footer .icon{width:32px;height:32px;padding:0;justify-content:center;color:var(-
 #strip .tab{width:200px;flex:0 1 200px;min-width:52px}#strip .main{height:34px}
 #strip .tab.pinned{flex:0 0 44px;min-width:44px}#strip .pinned .label,#strip .pinned .x,#strip .pinned .box{display:none}
 /* Page card */
-#card{position:fixed;border-radius:10px;background:radial-gradient(90% 75% at 50% 112%,color-mix(in oklab,var(--accent) 17%,transparent),transparent) var(--card);overflow:hidden;box-shadow:0 0 0 1px var(--line)}
+#card{position:fixed;border-radius:var(--corner,10px);background:radial-gradient(90% 75% at 50% 112%,color-mix(in oklab,var(--accent) 17%,transparent),transparent) var(--card);overflow:hidden;box-shadow:0 0 0 1px var(--line)}
 #home{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center}
 #home h1{margin:0;position:absolute;font:600 27px/1.2 "Segoe UI Variable Display","Segoe UI",sans-serif;letter-spacing:-.02em}
 #sites{position:absolute;display:flex;flex-wrap:wrap;justify-content:center;gap:4px}
@@ -185,6 +185,23 @@ h2{font-size:17px;font-weight:600;margin:0}p{margin:0;line-height:1.5;text-wrap:
 .wallpapers{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
 .wallpapers button{justify-content:center;flex:1;height:64px;background-color:var(--hover)}
 .wallpapers button.on{box-shadow:inset 0 0 0 2px var(--accent)}
+#preferences{height:100%;overflow:auto;scrollbar-width:thin;container-type:inline-size;background:var(--card)}
+#preferences .settingsGrid{max-width:1060px;margin:auto;padding:36px 5%;display:grid;grid-template-columns:190px minmax(0,1fr);gap:5%}
+#preferences nav{position:sticky;top:32px;align-self:start;display:grid;gap:3px}
+#preferences h1{font-size:25px;letter-spacing:-.03em;margin:0 10px 18px}
+#preferences nav button{padding:9px 10px;text-align:left;white-space:normal}
+#preferences nav .on{background:var(--hover);color:var(--accent);font-weight:600}
+#preferences h3{margin:0 0 16px;font-size:20px;letter-spacing:-.02em}
+#preferences .set{padding:16px 0;flex-wrap:wrap;gap:10px}
+#preferences .set>div:first-child{min-width:min(100%,165px);overflow-wrap:anywhere;font-weight:500}
+#preferences .set p{font-weight:400;margin-top:4px;line-height:1.5}
+#preferences .swatches,#preferences .seg{flex-wrap:wrap}
+@container(max-width:780px){
+ #preferences .settingsGrid{display:block;padding:24px 5%}
+ #preferences nav{position:static;display:flex;flex-wrap:wrap;margin-bottom:24px}
+ #preferences h1{width:100%;margin:0 0 8px}
+ #preferences nav button{padding:6px 8px}
+}
 </style>
 <body class="blank">
 <header id="head">
@@ -203,7 +220,7 @@ h2{font-size:17px;font-weight:600;margin:0}p{margin:0;line-height:1.5;text-wrap:
 <footer><div id="dots"></div><button class="icon" id="library" title="Bookmarks and history (Ctrl+H)"></button><button class="icon" id="settings" title="Settings"></button></footer>
 </aside>
 <div id="edge" hidden></div>
-<main id="card"><div id="home"><h1></h1><div id="homeWidgets"></div><button id="customHome" title="Customize new tab" aria-label="Customize new tab"></button><div id="sites"></div><p id="tip"></p></div>
+<main id="card"><section id="preferences" aria-label="Settings" hidden></section><div id="home"><h1></h1><div id="homeWidgets"></div><button id="customHome" title="Customize new tab" aria-label="Customize new tab"></button><div id="sites"></div><p id="tip"></p></div>
 <div id="crash" hidden><h2>This page stopped working</h2><p class="dim">Its process closed unexpectedly. Your other tabs are fine.</p><button class="solid" id="revive">Reload page</button></div>
 <div id="insecure" hidden><h2></h2><p class="dim">Others on the network could read or change what you see and type there. Do not enter passwords or card numbers.</p><button class="solid" id="retreat">Go back</button><button class="soft" id="proceed">Open anyway</button></div></main>
 <div id="ring" hidden></div>
@@ -247,7 +264,7 @@ const fixed=['Tab','Shift+Tab','1','2','3','4','5','6','7','8','9','F11','+','Sh
 const tints={Lagoon:[195,.045],Moss:[150,.045],Ember:[48,.05],Rose:[5,.045],Iris:[290,.045],Graphite:[230,.008]}
 const engines={ddg:['DuckDuckGo','https://duckduckgo.com/?q='],g:['Google','https://www.google.com/search?q='],b:['Bing','https://www.bing.com/search?q='],br:['Brave Search','https://search.brave.com/search?q=']}
 const bangs={w:'https://en.wikipedia.org/wiki/Special:Search?search=',gh:'https://github.com/search?q=',yt:'https://www.youtube.com/results?search_query=',mdn:'https://developer.mozilla.org/en-US/search?q=',so:'https://stackoverflow.com/search?q=',r:'https://www.reddit.com/search/?q=',...Object.fromEntries(Object.entries(engines).map(([k,v])=>[k,v[1]]))}
-let state={tabs:[],active:0,space:'Home',spaces:['Home'],tints:{},icons:{},bookmarks:[],history:[],keys:{...defaults},layout:'vertical',minutes:15,theme:'auto',engine:'ddg',downloads:[],zoom:{},smartscreen:true,passwords:true,archive:[],archiveDays:7,folded:{},hidden:{},agents:false,agentSites:[],mini:true,encrypt:true,full:true,paused:[],site:false,web:'webview',webSites:[],log:[],readerSize:19}
+let state={tabs:[],active:0,space:'Home',spaces:['Home'],tints:{},icons:{},bookmarks:[],history:[],keys:{...defaults},layout:'vertical',sidebar:240,tabHeight:36,corner:10,minutes:15,theme:'auto',engine:'ddg',downloads:[],zoom:{},smartscreen:true,passwords:true,archive:[],archiveDays:7,folded:{},hidden:{},agents:false,agentSites:[],mini:true,encrypt:true,full:true,paused:[],site:false,web:'webview',webSites:[],log:[],readerSize:19}
 let next=0,panes=[],peek=null,privateMode=false,closed=[],living=new Map(),timer,toastTimer,reveal=false,full=false,profiles=[],about={},update={},sites=[],showSites=null,tasks=[],recording=null
 const tabById=id=>living.get(id)??state.tabs.find(t=>t.id===id)
 const active=()=>tabById(state.active)
@@ -296,7 +313,7 @@ function save(){
  timer=setTimeout(flush,Math.min(100,saveDeadline-now))
 }
 // Live details of a page (loading, sound) mean nothing after a restart.
-const savedTab=({id,url,title,container,space,pin,all,used,hiddenAt,sleep,group,resume})=>({id,url,title,container,space,pin,all,used,hiddenAt,sleep,group,resume})
+const savedTab=({id,url,title,container,space,pin,all,used,hiddenAt,sleep,group,resume,settings})=>({id,url,title,container,space,pin,all,used,hiddenAt,sleep,group,resume,settings})
 // Remember values rather than object identity: a title, bookmark or download
 // can change in place. History and bookmark tuples share their immutable text.
 const sessionLists=new Set(['tabs','history','bookmarks','archive','downloads','log'])
@@ -404,13 +421,13 @@ function urlFor(raw){
 const mode=()=>innerWidth<820?'compact':state.layout
 let previousLayout,layoutWidth,layoutHeight,layoutScale
 function layout(){
- const m=mode(),t=active(),all=shown(t),wide=m==='vertical',left=wide?240:8,top=m==='horizontal'?90:48
+ const m=mode(),t=active(),all=shown(t),wide=m==='vertical',left=wide?state.sidebar:8,top=m==='horizontal'?90:48
  layoutWidth=innerWidth;layoutHeight=innerHeight;layoutScale=devicePixelRatio
  const page={x:left,y:top,w:layoutWidth-left-8,h:layoutHeight-top-8}
  const covered=full&&t?.url
  $('ring').hidden=covered||all.length<2
  // The address bar docks in the toolbar, or sits in the middle of a blank tab.
- const from=Math.max(left,156),room=innerWidth-from-($('loads').hidden?228:264),blank=!t?.url
+ const from=Math.max(left,156),room=innerWidth-from-($('loads').hidden?228:264),blank=!t?.url&&!t?.settings
  const w=blank?Math.min(620,page.w-48):Math.min(620,room),spot=blank
   ?{left:page.x+(page.w-w)/2,top:page.y+Math.max(78,page.h*.27),width:w,height:58}
   :{left:from+(room-w)/2,top:7,width:w,height:34}
@@ -425,7 +442,7 @@ function layout(){
  $('side').classList.toggle('float',!wide)
  $('edge').hidden=m!=='compact'
  const visible=[],regions=[]
- const put=(t,x,y,w,h,r=10)=>{
+ const put=(t,x,y,w,h,r=state.corner)=>{
   if(!t?.url||t.crashed||t.insecure)return
   if(!living.has(t.id)){living.set(t.id,t);t.zoom=1;t.servo=wantsServo(t);t.audio=t.muted=t.mini=false}
   t.viewWidth=w;t.viewHeight=h
@@ -531,7 +548,9 @@ function updateRow(tab){
  const main=r.firstElementChild,name=tab.title||(tab.url?pretty(tab.url):'New tab')
  if(!old||old.loading!==loading||old.domain!==domain||old.image!==image){
   main.querySelector('.fav')?.remove()
-  main.prepend(tab.loading?node('span','','fav spin'):favicon(tab.url))
+  const fav=tab.loading?node('span','','fav spin'):favicon(tab.url)
+  if(tab.settings)fav.replaceChildren(icon('gear'))
+  main.prepend(fav)
  }
  const label=main.querySelector('.label'),box=main.querySelector('.box')
  if(label.textContent!==name)label.textContent=name
@@ -571,7 +590,7 @@ function toolbar(){
  $('back').disabled=!t?.back;$('forward').disabled=!t?.forward;$('reload').disabled=!url
  paint($('reload'),t?.loading?'stop':'reload');$('reload').title=t?.loading?'Stop loading':'Reload (Ctrl+R)'
  $('bar').hidden=!t?.loading||!url
- paint($('site'),!url?'search':t.insecure?'warn':isFile(url)?'folder':/^https:/i.test(url)?'lock':'warn')
+ paint($('site'),t?.settings?'gear':!url?'search':t.insecure?'warn':isFile(url)?'folder':/^https:/i.test(url)?'lock':'warn')
  $('site').title=url?(t.insecure?'No encrypted connection':connection(url))+'. Site permissions':'Search'
  downloadButton()
  const marked=isBookmarked(url)
@@ -770,8 +789,12 @@ function render(){
  const root=document.documentElement.style
  const scheme=privateMode?'dark':{light:'light',dark:'dark'}[state.theme]||'light dark',look=[h,c,scheme].join()
  if(look!==lastLook){lastLook=look;send('theme',{dark:privateMode?null:{light:false,dark:true}[state.theme]??null});root.setProperty('--h',h);root.setProperty('--c',c);root.colorScheme=scheme}
- document.body.classList.toggle('blank',!t?.url);document.body.classList.toggle('private',privateMode)
- $('home').hidden=!!t?.url;$('crash').hidden=!t?.crashed
+ root.setProperty('--sidebar',state.sidebar+'px')
+ root.setProperty('--tab-height',state.tabHeight+'px')
+ root.setProperty('--corner',state.corner+'px')
+ $('preferences').hidden=!t?.settings
+ document.body.classList.toggle('blank',!t?.url&&!t?.settings);document.body.classList.toggle('private',privateMode)
+ $('home').hidden=!!(t?.url||t?.settings);$('crash').hidden=!t?.crashed
  $('insecure').hidden=!t?.insecure;if(t?.insecure)$('insecure').firstElementChild.textContent=host(t.insecure.url)+' has no secure connection'
  $('strip').hidden=m!=='horizontal'
  const visible=shown()
@@ -789,7 +812,7 @@ function render(){
  }
  renderTabs(m==='horizontal')
  toolbar()
- if(!t?.url)home();else{clearTimeout(clockTimer);clockTimer=null}
+ if(!t?.url&&!t?.settings)home();else{clearTimeout(clockTimer);clockTimer=null}
  agentBar();layout();save();scheduleSleepCheck();scheduleThumbnails(visible)
 }
 let lastHome,homeUrls=[],homeSites=[]
@@ -884,6 +907,7 @@ function select(id){
  for(const o of now){if(o.mini){o.mini=false;send('mini',{id:o.id,on:false})}o.sleep=false;delete o.sleepRequest}
  if(from&&from!==t)from.used=Date.now()
  render()
+ if(t.settings)showSettings()
  if(t.url)send('page',{id})
 }
 function fresh(url='',container=active()?.container||'default'){
@@ -917,6 +941,7 @@ function closeTabs(tabs,keep){
 function reopen(){const t=closed.shift();if(!t){toast('No closed tabs to reopen');return}if(!state.spaces.includes(t.space))t.space=state.space;t.id=++next;state.tabs.push(t);select(t.id)}
 function open(url){
  const t=active()
+ if(t.settings){delete t.settings;delete t.title}
  t.url=url;t.web=false
  const live=living.has(t.id)&&!!t.servo===wantsServo(t)
  if(living.has(t.id)&&!live)drop(t.id)
@@ -1349,7 +1374,7 @@ const nav=op=>{
 }
 // Use the visual order, including folded members so they remain reachable.
 const cycle=n=>{const tabs=stripState.order;select(tabs[(tabs.indexOf(active())+n+tabs.length)%tabs.length].id)}
-const actions={New:()=>{if(active()?.url)fresh();else focusAddress()},Close:()=>closeTab(state.active),Address:focusAddress,Bookmark:bookmark,History:()=>library('history'),Downloads:()=>library('downloads'),Open:()=>send('pick',{what:'page'}),Private:()=>send('private'),Compact:()=>{state.layout=state.layout==='compact'?'vertical':'compact';reveal=false;hide()},Split:split,Glance:()=>ask('Preview a page',s=>glance(urlFor(s)),'Search or enter address','Preview'),Reopen:reopen,Next:()=>cycle(1),Command:()=>{if(!panel.hidden&&panel.dataset.view==='command')hide();else commandBar()}}
+const actions={New:()=>{if(active()?.url||active()?.settings)fresh();else focusAddress()},Close:()=>closeTab(state.active),Address:focusAddress,Bookmark:bookmark,History:()=>library('history'),Downloads:()=>library('downloads'),Open:()=>send('pick',{what:'page'}),Private:()=>send('private'),Compact:()=>{state.layout=state.layout==='compact'?'vertical':'compact';reveal=false;hide()},Split:split,Glance:()=>ask('Preview a page',s=>glance(urlFor(s)),'Search or enter address','Preview'),Reopen:reopen,Next:()=>cycle(1),Command:()=>{if(!panel.hidden&&panel.dataset.view==='command')hide();else commandBar()}}
 const arts={New:'plus',Close:'stop',Address:'search',Bookmark:'star',History:'clock',Downloads:'save',Private:'mask',Compact:'side',Split:'split',Glance:'peek',Reopen:'undo',Next:'move',Open:'folder'}
 function commands(){
  const url=active().url
@@ -1799,7 +1824,7 @@ function choice(options,now,fn){
  return box
 }
 function setting(title,text,...controls){const d=node('div','');d.append(node('div',title));if(text)d.append(node('p',text));return row(d,...controls)}
-const aboutOpen=()=>!panel.hidden&&!!panel.querySelector('[data-about]')
+const aboutOpen=()=>!!active()?.settings
 const checkUpdates=()=>{update={busy:'Checking for updates…'};showAbout();send('check')}
 function installUpdate(){update={install:true,busy:`Downloading version ${update.version}…`};if(aboutOpen())showAbout();else toast(update.busy);send('update')}
 function restart(){leave(()=>{flush();send('restart')})}
@@ -1811,13 +1836,23 @@ function aboutRows(){
  if(update.detail)v.title=update.detail
  d.dataset.about=v.dataset.about='';return [d,v]
 }
-function showAbout(){const old=panel.querySelectorAll('[data-about]');if(old.length)aboutRows().forEach((r,i)=>old[i]?.replaceWith(r))}
+function showAbout(){const old=$('preferences').querySelectorAll('[data-about]');if(old.length)aboutRows().forEach((r,i)=>old[i]?.replaceWith(r))}
 function importRow(){
  const box=node('div','');box.dataset.profiles='';box.style.cssText='display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;max-width:60%'
  box.append(...profiles.map(([app,name,path])=>{const b=btn(app+' · '+name.replace(/^\w{8}\./,''),()=>send('import',{path}),'soft');b.title=path;return b}),btn('Other folder…',()=>ask('Import from a profile folder',path=>send('import',{path}),'Full path to a browser profile','Import'),'soft'))
  return box
 }
 function settings(){
+ const container=active().container
+ let tab=local().find(t=>t.settings&&t.container===container)
+ if(!tab){
+  tab={id:++next,url:'',title:'Settings',settings:true,space:state.space,container,pin:false}
+  state.tabs.push(tab)
+ }
+ select(tab.id)
+ takeFocus()
+}
+function showSettings(){
  send('about')
  const pick=(options,now,fn,label)=>{const e=node('select','','field');e.setAttribute('aria-label',label);e.append(...options.map(([v,t])=>new Option(t,v,false,String(v)===String(now))));e.onchange=()=>{fn(e.value);save()};return e}
  const prefs=k=>v=>{state[k]=v;sendPrefs();save()},onOff=[[false,'Off'],[true,'On']]
@@ -1835,13 +1870,16 @@ function settings(){
   return setting(labels[name],'',e)
  })
  const later=fn=>v=>{fn(v);render()}
- sheet('Settings',
+ const items=[
  node('h3','Appearance'),
  setting('New tab page','Wallpaper, shortcuts and widgets.',toolButton('Customize',customHome)),
  setting('Tab hover previews','Show a thumbnail after a short hover. Disabled in private windows.',choice(onOff,state.previews,v=>{state.previews=v;previewCache.clear();save()})),
  setting('Theme','',choice([['auto','System'],['light','Light'],['dark','Dark']],state.theme,later(v=>state.theme=v))),
  setting('Workspace colour','Each workspace keeps its own.',swatches()),
  setting('Tabs','',choice([['vertical','Sidebar'],['horizontal','Top'],['compact','Hidden']],state.layout,later(v=>state.layout=v))),
+ setting('Sidebar width','',choice([[208,'Narrow'],[240,'Default'],[296,'Wide']],state.sidebar,later(v=>state.sidebar=v))),
+ setting('Sidebar tab spacing','',choice([[30,'Compact'],[36,'Default'],[44,'Roomy']],state.tabHeight,later(v=>state.tabHeight=v))),
+ setting('Page corners','',choice([[0,'Square'],[10,'Rounded'],[18,'Soft']],state.corner,later(v=>state.corner=v))),
  node('h3','Search and tabs'),
  setting('Memory saver','Adaptive sleep and sites to keep awake.',toolButton('Configure',memorySettings)),
  setting('Browser tools','Processes, snapshots, blocking and site preferences.',toolButton('Open',browserTools)),
@@ -1860,7 +1898,7 @@ function settings(){
  ...(state.extension&&state.web!=='servo'?[]:[setting('Full ad blocking','Uses the same filter lists as uBlock Origin, also inside pages and videos, and refreshes them once a day. Off leaves basic blocking of ads and trackers. Switching reloads your tabs.',choice(onOff,state.full,blockFully))]),
  setting('uBlock Origin extension','Blocks with the original extension instead, for its own dashboard and custom rules. Pages load slower. Switching reloads your tabs'+(state.site?'.':' and signs you out of sites.'),choice([[false,'Off'],[true,'On']],!!state.extension,protect)),
  ...(state.extension?[setting('uBlock Origin dashboard','Filter lists, rules and trusted sites for WebView2.',btn('Open',()=>{
-  if(active().servo){fresh('about:blank');active().dashboard=true;return}
+  if(active().settings||active().servo){fresh('about:blank');active().dashboard=true;return}
   if(!active().ubo){toast('Open a page first');return}hide();nav('ubo')
  },'soft'))]:[]),
  setting('Prefer encrypted connections','Tries the encrypted version of every site first, and asks before it opens a site that has none. Devices on your own network are left alone.',choice(onOff,state.encrypt!==false,prefs('encrypt'))),
@@ -1878,7 +1916,30 @@ function settings(){
  node('h3','Import and export'),
  setting('Bookmarks and history','Reads the profile of another browser on this PC.',importRow()),
  setting('Bookmark file','The HTML file that every browser can export and import.',btn('Import…',()=>send('pick',{what:'bookmarks'}),'soft'),btn('Export…',()=>send('pick',{what:'export',html:exportBookmarks()}),'soft')),
- node('h3','Keyboard shortcuts'),...keys)
+ node('h3','Keyboard shortcuts'),...keys]
+ const page=$('preferences'),grid=node('div','','settingsGrid'),nav=node('nav',''),content=node('div','')
+ nav.append(node('h1','Settings'))
+ let section
+ for(const item of items){
+  if(item.tagName==='H3'){
+   const part=node('section',''),index=content.children.length
+   const button=btn(item.textContent,()=>choose(index))
+   nav.append(button);content.append(part);section=part
+  }
+  section.append(item)
+ }
+ function choose(index){
+  active().category=index
+  Array.from(content.children).forEach((part,i)=>{
+   part.hidden=i!==index
+   const button=nav.children[i+1]
+   button.classList.toggle('on',i===index)
+   button.setAttribute('aria-current',i===index?'page':'false')
+  })
+  page.scrollTop=0
+ }
+ grid.append(nav,content);page.replaceChildren(grid)
+ choose(active().category||0)
 }
 function menu(){
  const at=below($('menu'))
@@ -1967,7 +2028,7 @@ function expirePrepared(id,delay=8000){
 }
 function prepareBlank(now=false){
  const t=active()
- if(!t||t.url||(!now&&!address.value.trim()))return
+ if(!t||t.url||t.settings||(!now&&!address.value.trim()))return
  if(state.web==='servo'&&servoHere){
   // The standby view lives for eight seconds. Don't send an IPC round trip
   // through both processes for each character of the address.
@@ -2164,7 +2225,7 @@ window.receive=([type,i,value,flag,extra,site,servo])=>{
  next=Math.max(0,...state.tabs.map(t=>t.id))
  sendKeys();send('profiles')
  if(!active())fresh();else select(state.active)
- if(extra)active().url?fresh(extra):open(extra)
+ if(extra)active().url||active().settings?fresh(extra):open(extra)
  prepareBlank(true)
  if(moved)toast('Ad blocking is now built in and loads pages faster. uBlock Origin is still in Settings.','Settings',settings)
  if(!i&&!value&&!extra)welcome()
@@ -2185,9 +2246,9 @@ window.receive=([type,i,value,flag,extra,site,servo])=>{
   else if(i.error&&install)toast(i.error)
   return
  }
- if(type==='launch'){if(active().url)fresh(i);else open(i);return}
+ if(type==='launch'){if(active().url||active().settings)fresh(i);else open(i);return}
  if(type==='window'){paint($('max'),i?'restore':'max');$('max').title=i?'Restore':'Maximize';return}
- if(type==='profiles'){profiles=i;panel.querySelector('[data-profiles]')?.replaceWith(importRow());layout();return}
+ if(type==='profiles'){profiles=i;$('preferences').querySelector('[data-profiles]')?.replaceWith(importRow());layout();return}
  if(type==='key'){
   if((i==='F'||i==='P')&&!Object.values(state.keys).includes(i)){if(i==='F')find();else print();return}
   if(i==='F11'){full=!full;send('fullscreen',{on:full});layout();scheduleThumbnails(shown());return}
@@ -2308,6 +2369,12 @@ window.receive=([type,i,value,flag,extra,site,servo])=>{
   return
  }
  if(type==='idle'){finishSleep(t,value);return}
+ if(type==='popup'&&flag){
+  const tab={id:++next,url:value,container:t.container,space:t.all?state.space:t.space,pin:false,used:Date.now()}
+  state.tabs.push(tab)
+  if(t.group)join(tab,t.group);else render()
+  return
+ }
  if(type==='popup'){fresh(value,t.container);if(t.group)join(active(),t.group);return}
  if(type==='extension'){
    t.ubo=value

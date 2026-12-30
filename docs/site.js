@@ -100,7 +100,7 @@ const browserTools = [
 const faq = [
   ['How efficient is SearchIt for AI agents?', 'An agent can batch up to 20 steps in one MCP call. After a click or edit, SearchIt reports what changed, with a default limit of 95 tokens for the change summary. In our local test, SearchIt completed all 10 sample tasks in 31 calls, including opening each page.'],
   ['What do I need to run SearchIt?', 'The Windows x64 downloads require the Microsoft Edge WebView2 Runtime. WebView2 is the default browser engine.'],
-  ['How do I try Servo?', 'Both downloads include Servo. Choose Settings → Web engine to switch. Servo is experimental and has no process sandbox on Windows. Use it only with sites you trust. <a href="https://github.com/creatorkostas/SearchIt#servo-the-second-engine">Read the engine notes</a>.'],
+  ['How do I try Servo?', 'Both downloads include Servo. Choose Settings → Search and tabs → Web engine to switch. Servo is experimental and has no process sandbox on Windows. Use it only with sites you trust. <a href="https://github.com/creatorkostas/SearchIt#servo-the-second-engine">Read the engine notes</a>.'],
   ['Can I bring my bookmarks with me?', 'Yes. Import bookmarks and history from Chrome, Edge, Firefox, Zen or Helium. You can also import or export bookmarks as an HTML file.'],
   ['Can agents access my signed-in tabs?', 'The standard MCP connection starts in a separate private session. If you enable an agent in your own window, it gets one marked tab with your sign-ins. SearchIt asks before it visits each new site. You can pause or stop it.'],
   ['Does SearchIt collect telemetry?', 'No. The optional debug log stays on your PC. You can switch it off in settings.'],
@@ -121,7 +121,7 @@ find('#guide').innerHTML = `
   </section>
   <section class="section wrap" id="tools">
     <div><h2>New tools for <em>everyday browsing.</em></h2>
-      <p>In v0.2.1, open <strong>Menu → Browser tools</strong> or press <kbd>Ctrl</kbd> + <kbd>K</kbd> and type a tool name.</p>
+      <p>Open <strong>Menu → Browser tools</strong> or press <kbd>Ctrl</kbd> + <kbd>K</kbd> and type a tool name.</p>
       <a class="text-link" href="https://github.com/creatorkostas/SearchIt#browser-tools">Read the tools guide ${icon('right')}</a>
     </div>
     <div>${questions(browserTools, true)}</div>

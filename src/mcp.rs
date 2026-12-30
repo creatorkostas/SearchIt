@@ -20,7 +20,7 @@ pub enum Event {
     Title(u64, String),
     WarmExtension(u64, String),
     Extension(u64, String),
-    Popup(u64, String),
+    Popup(u64, String, bool),
     Download(u64, String),
     Page(u64, Value),
     BrowserExited(u64, u32),

@@ -27,7 +27,7 @@ try{
  const j=a.shell.js
  await until('uBlock loaded',()=>existsSync(profileRoot('updateTest'))&&j('!!state.extension'))
  await until('automatic check',()=>j(`update.version==='99.0.0'&&$('toast').textContent.includes('99.0.0 is available')`))
- await j('settings()');await until('settings rows',()=>j(`!!about.version&&panel.textContent.includes('Version 99.0.0 is available')`))
+ await j('settings()');await until('settings rows',()=>j(`!!about.version&&$('preferences').textContent.includes('Version 99.0.0 is available')`))
  await j('installUpdate()');await until('bad archive',()=>j('!!update.error'))
  check('A failed update changed files',readme()==='old')
  broken=false

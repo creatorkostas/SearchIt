@@ -196,13 +196,22 @@ impl Browser {
             .inner_size()
             .to_logical::<f64>(self.window.scale_factor());
         for (i, t) in &self.tabs {
-            let _ = t.view.set_visible(*i == id);
             if *i == id {
                 let _ = t.view.set_bounds(bounds(0., 0., size.width, size.height));
             }
+            let _ = t.view.set_visible(*i == id);
         }
     }
     fn create(&mut self, id: u64, container: &str, url: &str) -> Result<(), String> {
+        self.create_at(id, container, url, bounds(-2., -2., 1., 1.))
+    }
+    fn create_at(
+        &mut self,
+        id: u64,
+        container: &str,
+        url: &str,
+        initial: Rect,
+    ) -> Result<(), String> {
         if !safe_name(container) || self.tabs.contains_key(&id) {
             return Err("Invalid tab or container".into());
         }
@@ -222,6 +231,8 @@ impl Browser {
         let ubo = self.ubo;
         let opener = Rc::new(RefCell::new(String::new()));
         let at = opener.clone();
+        let middle = Rc::new(RefCell::new(None::<(String, std::time::Instant)>));
+        let gesture = middle.clone();
         let downloads = self.download.clone();
         let agent = self.agent;
         let files = !agent && policy.allow.is_empty() && !policy.readonly;
@@ -242,6 +253,13 @@ impl Browser {
             .with_browser_extensions_enabled(self.site)
             .with_incognito(self.private)
             .with_visible(false)
+            .with_focused(false)
+            .with_bounds(initial)
+            .with_background_color(if self.dark.unwrap_or(self.window.theme() == Theme::Dark) {
+                (32, 38, 40, 255)
+            } else {
+                (249, 250, 250, 255)
+            })
             .with_initialization_script_for_main_only(init, false)
             .with_navigation_handler(move |s| {
                 policy.permits(&s)
@@ -266,7 +284,10 @@ impl Browser {
                     return NewWindowResponse::Allow;
                 }
                 if (popup || agent) && web_url(&s) {
-                    let _ = pp.send_event(Cmd::Popup(id, s));
+                    let background = middle.borrow_mut().take().is_some_and(|(url, time)| {
+                        url == s && time.elapsed() < std::time::Duration::from_secs(1)
+                    });
+                    let _ = pp.send_event(Cmd::Popup(id, s, background));
                 }
                 NewWindowResponse::Deny
             })
@@ -308,6 +329,19 @@ impl Browser {
                 .with_devtools(true)
                 .with_hotkeys_zoom(true)
                 .with_additional_browser_args(PAGE_ARGS)
+        };
+        // A web message can only affect focus for a matching, policy-checked popup.
+        let builder = if agent {
+            builder
+        } else {
+            builder.with_ipc_handler(move |request| {
+                if let Some(url) = request.body().strip_prefix("middle:")
+                    && url.len() <= 65536
+                    && web_url(url)
+                {
+                    gesture.replace(Some((url.to_owned(), std::time::Instant::now())));
+                }
+            })
         };
         let builder = if self.private {
             builder.with_profile_name(format!("Private{}", std::process::id()))
@@ -598,7 +632,7 @@ impl Browser {
                     self.servo.tell(id, json!({"op":"open","url":url}));
                     self.recorded(id, json!({"action":"open","url":url}));
                 } else {
-                    self.emit(json!(["popup", id, url]));
+                    self.emit(json!(["popup", id, url, v["background"] == true]));
                 }
             }
         } else if !v["idle"].is_null() {
@@ -979,13 +1013,19 @@ impl Browser {
                     }
                     if !self.tabs.contains_key(&i) {
                         let url = r[3].as_str().unwrap_or("");
-                        self.create(
+                        self.create_at(
                             i,
                             r[4].as_str().unwrap_or("default"),
                             if page_url(url) { url } else { "" },
+                            bounds(rect[0], rect[1], rect[2], rect[3]),
                         )?;
                     }
                     let t = self.tabs.get_mut(&i).ok_or("Missing tab")?;
+                    if t.geometry != Some(rect) {
+                        t.view
+                            .set_bounds(bounds(rect[0], rect[1], rect[2], rect[3]))
+                            .map_err(|e| e.to_string())?;
+                    }
                     if t.prepared {
                         let url = r[3]
                             .as_str()
@@ -995,9 +1035,6 @@ impl Browser {
                         t.prepared = false;
                     }
                     if t.geometry != Some(rect) {
-                        t.view
-                            .set_bounds(bounds(rect[0], rect[1], rect[2], rect[3]))
-                            .map_err(|e| e.to_string())?;
                         if t.geometry.is_none() && (!self.minimized || desk.owns(i)) {
                             t.view.set_visible(true).map_err(|e| e.to_string())?;
                             native::low_memory(&t.view, false);
@@ -1055,15 +1092,17 @@ impl Browser {
                         "thumbnail" => {
                             let proxy = self.proxy.clone();
                             let token = a["token"].clone();
-                            let width = a["width"].as_f64().unwrap_or(1024.).clamp(1.,8192.);
-                            let height = a["height"].as_f64().unwrap_or(768.).clamp(1.,8192.);
-                            let scale = (320. / width).min(400. / height).min(1.);
-                            let params = json!({"format":"jpeg","quality":65,"captureBeyondViewport":false,
-                                "clip":{"x":0,"y":0,"width":width,"height":height,"scale":scale}});
-                            native::cdp(&t.view, "Page.captureScreenshot", params, move |r| {
-                                let data = r.ok().map(|mut v| v["data"].take());
+                            // A scaled CDP clip temporarily shrinks WebView2's live
+                            // surface. Capture at native size and resize in the shell.
+                            let params = json!({"format":"jpeg","quality":65,"captureBeyondViewport":false});
+                            let capture = native::cdp(&t.view, "Page.captureScreenshot", params, move |r| {
+                                let data = r.ok().map(|mut v| v["data"].take())
+                                    .filter(|v| v.as_str().is_some_and(|s| s.len() <= 4_000_000));
                                 let _ = proxy.send_event(Cmd::Page(id, json!({"thumbnail":data,"token":token})));
-                            }).map_err(|e| e.to_string())?;
+                            });
+                            if capture.is_err() {
+                                self.emit(json!(["page", id, {"thumbnail":null,"token":a["token"]}]));
+                            }
                         }
                         "open" => {
                             let url = a["url"].as_str().unwrap_or("");
@@ -1775,6 +1814,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             }
                             return;
                         }
+                        // The theme colour is only for startup. Unstyled documents
+                        // rely on the browser's normal white canvas for black text.
+                        let _ = t.view.set_background_color((255, 255, 255, 255));
                         if t.extension.as_deref().is_none_or(str::is_empty) {
                             block::cosmetics(&t.view, &url);
                         }
@@ -1796,7 +1838,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     app.emit(json!(["download", i, s]));
                 }
-                Cmd::Popup(i, s) => {
+                Cmd::Popup(i, s, background) => {
                     if agent {
                         let short: String = s.chars().take(200).collect();
                         let open = app.popup
@@ -1824,7 +1866,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         }
                         app.recorded(i, json!({"action":"open","url":s}));
                     } else {
-                        app.emit(json!(["popup", i, s]));
+                        app.emit(json!(["popup", i, s, background]));
                     }
                 }
                 Cmd::Encrypt(i, from, to) => {

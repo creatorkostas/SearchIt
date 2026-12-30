@@ -8,9 +8,9 @@ SearchIt is a Windows browser for everyday browsing and AI agents. Organize tabs
 
 ![SearchIt showing a travel guide and an itinerary in split view](docs/assets/split.webp)
 
-SearchIt is written in Rust. It uses Microsoft Edge WebView2 by default. Both Windows downloads include the experimental [SearchIt fork of Servo](https://github.com/creatorkostas/servo). Switch engines in **Settings → Web engine**.
+SearchIt is written in Rust. It uses Microsoft Edge WebView2 by default. Both Windows downloads include the experimental [SearchIt fork of Servo](https://github.com/creatorkostas/servo). Switch engines in **Settings → Search and tabs → Web engine**.
 
-**New in v0.2.1** · [Explore nine new browser tools and controls](#browser-tools), including workspace snapshots, tab previews and search across open pages.
+**New in v0.2.2** · Middle-click a link to open it in a background tab. Open **Settings → Appearance** to adjust sidebar width, tab spacing and page corners. Tab previews now keep the WebView2 page at full size.
 
 ## Features
 
@@ -136,7 +136,7 @@ If you turn on the uBlock Origin extension, SearchIt lets the extension initiali
 
 ## Desktop controls
 
-- A new tab shows the address bar in the middle. It docks in the toolbar once a page opens. The **•••** menu holds every command, and the sliders button opens Settings.
+- A new tab shows the address bar in the middle. It docks in the toolbar once a page opens. The **•••** menu holds every command, and the sliders button opens Settings in its own tab.
 - Tabs live in the sidebar. Drag to reorder, right-click for tab actions, middle-click to close. Pinned tabs become tiles at the top. **Pin in every workspace** in the same menu keeps a tile visible in all of them. **Ctrl+Shift+B** hides the sidebar; move the pointer to the left window edge to show it. Settings can also place tabs along the top. Windows narrower than 820 pixels always hide it.
 - Each workspace has a colour. Click the workspace name to switch, recolour, rename or delete. The theme setting covers SearchIt and the pages that support it.
 - Use **Ctrl+T** to create a tab, **Ctrl+W** to close, **Ctrl+Shift+T** to reopen, **Ctrl+L** for the address bar, **Ctrl+Tab** to cycle, **Ctrl+1–9** to jump and **F11** for full screen. Change the letter bindings in Settings.
@@ -149,7 +149,7 @@ If you turn on the uBlock Origin extension, SearchIt lets the extension initiali
 - The address bar suggests up to seven unique URLs from local bookmarks and history. Use the up and down arrows to select a result, Enter to open it or Alt+Enter to preview it. Pressing Enter without selecting a suggestion uses the typed address or search query. Search defaults to DuckDuckGo and can be changed in Settings. Local shortcuts include !w, !gh, !yt, !g, !ddg, !mdn, !so and !r followed by a query.
 - **Ctrl+plus**, **Ctrl+minus**, **Ctrl+0** and Ctrl with the mouse wheel zoom. SearchIt remembers the zoom of each site.
 - **Ctrl+O** opens a web page, PDF, picture or other file from this PC. You can also type a path in the address bar or start SearchIt with one. Files on network shares are not opened.
-- Click the icon at the left of the address bar for the permissions of that site. **Settings → Site permissions** lists every saved choice. Sites cannot play sound until you click on them, unless you allow it there. Permissions belong to the container.
+- Click the icon at the left of the address bar for the permissions of that site. **Settings → Privacy and security → Site permissions** lists every saved choice. Sites cannot play sound until you click on them, unless you allow it there. Permissions belong to the container.
 - The Library sorts bookmarks into folders. Export and import use the HTML file every browser understands.
 - To import bookmarks and history, pick a Chrome, Edge, Firefox, Zen or Helium profile under **Settings → Import and export**. For another location, enter the profile folder. The importer reads bookmarks with their folders and up to 2,000 recent history rows, and skips addresses you already have. If the other browser is open, its newest entries may be missing. It never reads passwords, cookies or payment data.
 - **Developer tools** are in the menu and on **F12**.
@@ -224,7 +224,7 @@ The extension is the original Manifest V2 package. With WebView2 159 its network
 
 ## Servo, the second engine
 
-Settings > Web engine chooses between WebView2, the default, and Servo, a browser engine written in Rust. Development builds load **searchit_servo.dll** in a **searchit.exe --servo-renderer** child process for each active Servo container. The main window stays open if a renderer crashes. The v0.2.1 downloads use the earlier **searchit-servo.exe** helper. Keep the engine files bundled with your version of SearchIt together.
+Settings → Search and tabs → Web engine chooses between WebView2, the default, and Servo, a browser engine written in Rust. SearchIt v0.2.2 loads **searchit_servo.dll** in a **searchit.exe --servo-renderer** child process for each active Servo container. The main window stays open if a renderer crashes. The v0.2.1 downloads use the earlier **searchit-servo.exe** helper. Keep the engine files bundled with your version of SearchIt together.
 
 The Windows releases include the engine. To build it yourself, build SearchIt first. In PowerShell 7 or later, initialize the pinned Servo revision and build the engine from the SearchIt directory.
 

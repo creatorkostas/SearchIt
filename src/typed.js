@@ -9,3 +9,10 @@
   },true)
   Object.defineProperty(window,'__searchitTyped',{value:()=>[...typed].some(e=>e.isConnected&&(e.isContentEditable?e.textContent:e.value)?.trim())})
 })()
+
+// Keep native link navigation, download handling and popup checks intact.
+addEventListener('auxclick',e=>{
+  if(!e.isTrusted||e.button!==1||e.defaultPrevented)return
+  const link=e.composedPath().find(n=>n.matches?.('a[href],area[href]'))
+  if(link&&/^https?:/i.test(link.href))window.chrome.webview.postMessage('middle:'+link.href)
+},true)
