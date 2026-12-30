@@ -48,7 +48,7 @@ if ($LASTEXITCODE) { throw 'Servo did not build' }
 # ANGLE, which turns the engine's OpenGL into Direct3D. Its build leaves the two libraries in its own folder.
 $angle = Get-ChildItem "$out\build\mozangle*\*\out\libGLESv2.dll", "$out\build\mozangle-*\out\libGLESv2.dll" -ErrorAction Ignore | Sort-Object LastWriteTime | Select-Object -Last 1
 if (!$angle) { throw 'libGLESv2.dll is missing from the Servo build' }
-$files = "$out\searchit-servo.exe", $angle.FullName, (Join-Path $angle.DirectoryName 'libEGL.dll')
+$files = "$out\searchit_servo.dll", $angle.FullName, (Join-Path $angle.DirectoryName 'libEGL.dll')
 foreach ($mode in 'debug','release') {
     $to = Join-Path $root "target\$mode"
     if (Test-Path $to) { Copy-Item $files $to -Force }

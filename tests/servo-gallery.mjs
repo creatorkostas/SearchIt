@@ -202,7 +202,7 @@ try{
    ${processTree}
    for($k=0;$k -lt 13;$k++){
     $ram=@(Get-CimInstance Win32_PerfRawData_PerfProc_Process|Where-Object IDProcess -In $ids)
-    if($ram.Count -eq $ids.Count -and $ram.Name -match '^searchit-servo'){
+    if($ram.Count -eq $ids.Count -and @($ram.Name -match '^searchit(#|$)').Count -ge 2){
      $size=[int](($ram|Measure-Object WorkingSetPrivate -Sum).Sum/1MB)
      Write-Output "$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) $size"
     }
@@ -232,7 +232,7 @@ try{
   const memory=JSON.parse(execFileSync('powershell',['-NoProfile','-Command',`
    ${processTree}
    $tree=Get-Process -Id $ids -ErrorAction Ignore
-   $engine=$tree|Where-Object Name -eq searchit-servo
+   $engine=$tree|Where-Object { $_.Id -ne $ids[0] -and $_.Name -eq "searchit" }
    $sample=@{treeMiB=[int](($tree|Measure-Object PM -Sum).Sum/1MB);servoMiB=[int]($engine.PM/1MB);cpu=$engine.CPU}
    if(${i} -eq 3){
     $sample.parts=@($tree|ForEach-Object {"$($_.Name) $([int]($_.PM/1MB))"})

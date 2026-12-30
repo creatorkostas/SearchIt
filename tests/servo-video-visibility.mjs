@@ -95,7 +95,7 @@ try{
  for(let i=0;i<500&&!(sample?.t>1)&&!sample?.error;i++)await delay(100)
  console.log(await shell.js("({url:active().url,servo:!!active().servo,title:active().title})"))
  assert(sample?.t>1,'playback failed '+JSON.stringify(sample))
- const pid=+ps(`(Get-CimInstance Win32_Process -Filter "Name='searchit-servo.exe' and ParentProcessId=${child.pid}").ProcessId`)
+ const pid=+ps(`(Get-CimInstance Win32_Process -Filter "Name='searchit.exe' AND CommandLine LIKE '%--servo-renderer %' and ParentProcessId=${child.pid}").ProcessId`)
  hwnd=+ps(`(Get-Process -Id ${child.pid}).MainWindowHandle`)
  const stats=()=>JSON.parse(ps(`$gpu=(Get-CimInstance Win32_PerfRawData_GPUPerformanceCounters_GPUEngine -Filter "Name like 'pid_${pid}_%'"|Where-Object Name -Match 'engtype_Video'|Measure-Object -Property RunningTime -Sum).Sum
  $p=Get-Process -Id ${pid};@($p.CPU,($p.PM/1MB),($p.WS/1MB),$gpu)|ConvertTo-Json -Compress`))

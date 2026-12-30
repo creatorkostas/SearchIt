@@ -1,8 +1,5 @@
 //! Shows web pages with Servo inside a SearchIt window. SearchIt starts one per container, sends
 //! one JSON command per line and reads one JSON event per line. It ends with SearchIt's pipe.
-#![windows_subsystem = "windows"]
-#[path = "../../src/app_id.rs"]
-mod app_id;
 mod cores;
 mod dialogs;
 #[path = "../../servo/ports/servoshell/desktop/keyutils.rs"]
@@ -523,7 +520,8 @@ impl App {
     fn layout(self: &Rc<Self>, events: &ActiveEventLoop, a: &Value) -> Result<(), String> {
         let pages = a["pages"].as_array().ok_or("No pages")?;
         let place = |p: &Value| {
-            let [x, y, w, h] = ["x", "y", "w", "h"].map(|k| p[k].as_i64().unwrap_or(0) as i32);
+            // [id, x, y, width, height, optional initial URL]
+            let [x, y, w, h] = [1usize, 2, 3, 4].map(|k| p[k].as_i64().unwrap_or(0) as i32);
             let size = DeviceIntSize::new(w.max(1), h.max(1));
             DeviceIntRect::from_origin_and_size(DeviceIntPoint::new(x, y), size)
         };
@@ -541,9 +539,9 @@ impl App {
         canvas.resize(size);
         let mut shown = vec![];
         for p in pages {
-            let id = p["id"].as_u64().ok_or("No id")?;
+            let id = p[0].as_u64().ok_or("No id")?;
             let page = self.pages.borrow().get(&id).cloned();
-            let page = match (page, p["url"].as_str()) {
+            let page = match (page, p[5].as_str()) {
                 (Some(page), _) => page,
                 (None, Some(url)) => self.create(&canvas, id, url)?,
                 // It was closed here because of an error SearchIt already knows.
@@ -1427,10 +1425,21 @@ impl log::Log for Errors {
     }
     fn flush(&self) {}
 }
-/// `searchit-servo <folder> [--private] [--basic]`
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    app_id::set();
-    let args = std::env::args().skip(1).collect::<Vec<_>>();
+/// Called once on the main thread of `searchit.exe --servo-renderer <folder>`.
+/// Only an exit code crosses the DLL boundary.
+#[unsafe(no_mangle)]
+pub extern "system" fn searchit_renderer_v1() -> i32 {
+    match run_renderer() {
+        Ok(()) => 0,
+        Err(error) => {
+            eprintln!("Servo: {error}");
+            1
+        }
+    }
+}
+
+fn run_renderer() -> Result<(), Box<dyn std::error::Error>> {
+    let args = std::env::args().skip(2).collect::<Vec<_>>();
     let folder = args.first().ok_or("SearchIt starts this program")?;
     let flag = |k: &str| args.iter().any(|a| a == k);
     if log::set_logger(&Errors).is_ok() {

@@ -17,6 +17,7 @@ mod record;
 mod removed;
 mod secure;
 mod servo;
+mod session_store;
 mod sessions;
 mod tasks;
 mod unlock;
@@ -138,6 +139,7 @@ struct Browser {
     tabs: HashMap<u64, Tab>,
     bar: Option<WebView>,
     minimized: bool,
+    session: session_store::Session,
     window: Window,
     proxy: EventLoopProxy<Cmd>,
     root: PathBuf,
@@ -495,22 +497,22 @@ impl Browser {
         };
         (self.root.join(format!("servo-{container}")), flags)
     }
-    fn place_servo(&mut self, id: u64, r: &Value) -> Result<(), String> {
-        let url = r["url"]
+    fn place_servo(&mut self, id: u64, r: &Value, rect: [f64; 4]) -> Result<(), String> {
+        let scale = self.window.scale_factor();
+        let place = rect.map(|n| (n * scale).round() as i32);
+        if self.servo.reposition(id, place) {
+            return Ok(());
+        }
+        let url = r[3]
             .as_str()
             .filter(|s| web_url(s))
             .ok_or("Invalid URL")?;
-        let name = r["container"].as_str().unwrap_or("default");
+        let name = r[4].as_str().unwrap_or("default");
         let name = Some(name)
             .filter(|s| safe_name(s))
             .ok_or("Invalid container")?;
-        let scale = self.window.scale_factor();
-        let place = ["x", "y", "w", "h"]
-            .map(|k| (r[k].as_f64().unwrap_or_default() * scale).round() as i32);
         let (folder, flags) = self.servo_start(name);
-        if !self.servo.has(id) {
-            self.emit(json!(["page", id, {"loading":true}]));
-        }
+        self.emit(json!(["page", id, {"loading":true}]));
         self.servo
             .place(id, url, name, place, (&folder, flags), &self.proxy)
     }
@@ -617,16 +619,12 @@ impl Browser {
     }
 
     fn ui(&mut self, s: &str, desk: &mut window::Desk) -> Result<(), String> {
-        // The shell already serialized this potentially large snapshot. Validate
-        // the complete payload without allocating a second tree of tabs/icons.
-        // Other envelope shapes still use the ordinary command parser below.
-        if !self.private
-            && let Some(state) = s.strip_prefix(r#"{"op":"save","state":"#)
-                .and_then(|rest| rest.strip_suffix('}'))
-            && state.starts_with('{')
-            && let Ok(raw) = serde_json::from_str::<&serde_json::value::RawValue>(state)
-        {
-            return self.save_local("session.json", raw.get());
+        if !self.private && s.starts_with(r#"{"op":"save","#) {
+            let result = self.session.update(&self.root, s);
+            if result.is_err() {
+                self.emit(json!(["resync-session"]));
+            }
+            return result;
         }
         let a: Value = serde_json::from_str(s).map_err(|e| e.to_string())?;
         let id = a["id"].as_u64().unwrap_or(0);
@@ -715,7 +713,6 @@ impl Browser {
                 self.window
                     .set_visible(!std::env::args().any(|a| a == "--test-ui"));
             }
-            "save" if !self.private => self.save_local("session.json", &a["state"].to_string())?,
             "consent" => {
                 let enabled = a["enabled"] == true;
                 if self.ubo != enabled {
@@ -960,40 +957,43 @@ impl Browser {
                 let visible = a["visible"].as_array().ok_or("Missing layout")?;
                 self.servo.hide();
                 for (i, t) in &mut self.tabs {
-                    if t.geometry.is_some() && !visible.iter().any(|r| r["id"] == *i) {
+                    if t.geometry.is_some() && !visible.iter().any(|r| r[0] == *i) {
                         t.geometry = None;
                         let _ = t.view.set_visible(false);
                         native::low_memory(&t.view, true);
                     }
                 }
                 for r in visible {
-                    let i = r["id"].as_u64().ok_or("Missing id")?;
-                    if r["servo"] == true {
+                    let i = r[0].as_u64().ok_or("Missing id")?;
+                    let bounds_row = match r[1].as_u64() {
+                        Some(index) => &a["regions"][index as usize],
+                        None => &r[1],
+                    };
+                    let rect = [0usize, 1, 2, 3].map(|j| bounds_row[j].as_f64().unwrap_or_default());
+                    if r[2] == 1 {
                         if self.tabs.get(&i).is_some_and(|t| t.prepared) && !self.handoffs.pending(i) {
                             self.tabs.remove(&i);
                         }
-                        self.place_servo(i, r)?;
+                        self.place_servo(i, r, rect)?;
                         continue;
                     }
                     if !self.tabs.contains_key(&i) {
-                        let url = r["url"].as_str().unwrap_or("");
+                        let url = r[3].as_str().unwrap_or("");
                         self.create(
                             i,
-                            r["container"].as_str().unwrap_or("default"),
+                            r[4].as_str().unwrap_or("default"),
                             if page_url(url) { url } else { "" },
                         )?;
                     }
                     let t = self.tabs.get_mut(&i).ok_or("Missing tab")?;
                     if t.prepared {
-                        let url = r["url"]
+                        let url = r[3]
                             .as_str()
                             .filter(|s| page_url(s))
                             .ok_or("Invalid URL")?;
                         t.navigate(url)?;
                         t.prepared = false;
                     }
-                    let n = |k: &str| r[k].as_f64().unwrap_or_default();
-                    let rect = [n("x"), n("y"), n("w"), n("h")];
                     if t.geometry != Some(rect) {
                         t.view
                             .set_bounds(bounds(rect[0], rect[1], rect[2], rect[3]))
@@ -1231,6 +1231,7 @@ fn main() {
     app_id::set();
     // The installer calls these to list SearchIt among the browsers and to remove it.
     match std::env::args().nth(1).as_deref() {
+        Some("--servo-renderer") => std::process::exit(servo::run_renderer()),
         Some("--register") => std::process::exit(native::register().is_err().into()),
         Some("--unregister") => return native::unregister(),
         _ => native::announce(),
@@ -1484,6 +1485,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         tabs: HashMap::new(),
         bar,
         minimized: false,
+        session: Default::default(),
         window,
         proxy: proxy.clone(),
         root,

@@ -6,7 +6,6 @@ use windows::{
     Win32::{
         Foundation::{CloseHandle, FILETIME},
         System::{
-            Diagnostics::ToolHelp::*,
             ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS},
             SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX},
             Threading::{
@@ -125,59 +124,6 @@ fn web_processes(groups: BTreeMap<usize, Environment>, processes: &mut BTreeMap<
     }
 }
 
-/// Add only descendants executing the Servo binary. Externally opened programs
-/// are deliberately excluded, even when their parent is a Servo process.
-fn servo_children(processes: &mut BTreeMap<u32, Process>) {
-    if !processes.values().any(|p| p.kind == "servo") {
-        return;
-    }
-    // SAFETY: the snapshot and process entry remain valid until CloseHandle.
-    unsafe {
-        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
-            return;
-        };
-        let mut entry = PROCESSENTRY32W {
-            dwSize: size_of::<PROCESSENTRY32W>() as u32,
-            ..Default::default()
-        };
-        let mut children = Vec::new();
-        let mut valid = Process32FirstW(snapshot, &mut entry).is_ok();
-        while valid {
-            let end = entry
-                .szExeFile
-                .iter()
-                .position(|&c| c == 0)
-                .unwrap_or(entry.szExeFile.len());
-            if String::from_utf16_lossy(&entry.szExeFile[..end])
-                .eq_ignore_ascii_case("searchit-servo.exe")
-            {
-                children.push((entry.th32ProcessID, entry.th32ParentProcessID));
-            }
-            valid = Process32NextW(snapshot, &mut entry).is_ok();
-        }
-        let _ = CloseHandle(snapshot);
-        loop {
-            let mut added = false;
-            for &(pid, parent) in &children {
-                if processes.contains_key(&pid) {
-                    continue;
-                }
-                if let Some(p) = processes
-                    .get(&parent)
-                    .filter(|p| p.kind == "servo")
-                    .cloned()
-                {
-                    processes.insert(pid, p);
-                    added = true;
-                }
-            }
-            if !added {
-                break;
-            }
-        }
-    }
-}
-
 /// Each PID appears once. Tabs name the environment/container sharing a process,
 /// not an assertion that one tab exclusively owns a renderer or its memory.
 /// CPU is a percentage of the whole machine, null until two successful samples.
@@ -201,7 +147,6 @@ pub fn sample(app: &crate::Browser) -> Value {
             },
         );
     }
-    servo_children(&mut processes);
     let mut groups = BTreeMap::new();
     for tab in app.tabs.values().chain(app.parked.iter()) {
         environment(

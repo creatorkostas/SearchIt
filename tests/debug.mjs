@@ -2,7 +2,7 @@
 import http from 'node:http';import assert from 'node:assert/strict';import {setTimeout as delay} from 'node:timers/promises';import {existsSync,readFileSync,rmSync,statSync} from 'node:fs';import {dirname,join,resolve} from 'node:path'
 import {spawn} from 'node:child_process';import {once} from 'node:events'
 import {attach,start,profileRoot} from './ui.mjs'
-const exe=resolve(process.argv[2]),withServo=existsSync(join(dirname(exe),'searchit-servo.exe')),profile='debug-test',file=join(profileRoot(profile),'debug.log')
+const exe=resolve(process.argv[2]),withServo=existsSync(join(dirname(exe),'searchit_servo.dll')),profile='debug-test',file=join(profileRoot(profile),'debug.log')
 const film=readFileSync(join(import.meta.dirname,'media/plain.mp4'))
 const server=http.createServer((q,r)=>{
  if(q.url==='/plain.mp4'){r.setHeader('content-type','video/mp4');r.end(film);return}

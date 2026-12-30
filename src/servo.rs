@@ -63,11 +63,17 @@ struct Link {
     run: u64,
     orders: mpsc::Sender<Value>,
     /// The last layout it got.
-    layout: Value,
+    layout: Option<Layout>,
     process: u32,
     /// Only a speculative process may expire. Once used, the container
     /// owns session cookies even when all of its tabs have closed.
     standby_until: Option<Instant>,
+}
+#[derive(PartialEq)]
+struct Layout {
+    parent: isize,
+    above: Option<isize>,
+    rects: Vec<(u64, [i32; 4])>,
 }
 #[derive(Default)]
 pub struct Servo {
@@ -82,11 +88,40 @@ pub struct Servo {
     pub above: Option<HWND>,
 }
 fn program() -> Option<PathBuf> {
-    let path = crate::lists::beside_exe()?.join("searchit-servo.exe");
+    let path = crate::lists::beside_exe()?.join("searchit_servo.dll");
     path.is_file().then_some(path)
 }
 pub fn installed() -> bool {
     program().is_some()
+}
+
+/// Run the optional renderer in a child with the browser's executable identity.
+/// Only load our sibling DLL and its dependencies, never the working directory.
+pub fn run_renderer() -> i32 {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::System::LibraryLoader::*;
+    use windows::core::{PCWSTR, s};
+    let Some(path) = program() else { return 1 };
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: this is the versioned entry point of our packaged DLL. It takes
+    // no arguments and stays loaded until this dedicated process exits.
+    unsafe {
+        let module = LoadLibraryExW(
+            PCWSTR(wide.as_ptr()),
+            None,
+            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
+        );
+        let Ok(module) = module else {
+            eprintln!("Could not load Servo: {:?}", module.err());
+            return 1;
+        };
+        let Some(entry) = GetProcAddress(module, s!("searchit_renderer_v1")) else {
+            eprintln!("Incompatible Servo engine");
+            return 1;
+        };
+        let run: unsafe extern "system" fn() -> i32 = std::mem::transmute(entry);
+        run()
+    }
 }
 impl Servo {
     /// Running container processes, including warm containers without a page.
@@ -116,6 +151,9 @@ impl Servo {
     }
     /// Something every program should know, now and when it starts.
     pub fn tell_all(&mut self, op: &'static str, a: Value) {
+        if self.basics.get(op) == Some(&a) {
+            return;
+        }
         for link in self.links.values() {
             let _ = link.orders.send(a.clone());
         }
@@ -140,9 +178,13 @@ impl Servo {
     ) -> Result<&mut Link, String> {
         if !self.links.contains_key(container) {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            let program = program().ok_or("The Servo engine is not installed")?;
+            if !installed() {
+                return Err("The Servo engine is not installed".into());
+            }
+            let program = std::env::current_exe().map_err(|e| e.to_string())?;
             std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
             let mut child = Command::new(program)
+                .arg("--servo-renderer")
                 .arg(folder)
                 .args(flags)
                 .stdin(Stdio::piped())
@@ -212,7 +254,7 @@ impl Servo {
             let link = Link {
                 run,
                 orders: link,
-                layout: Value::Null,
+                layout: None,
                 process,
                 standby_until: Some(Instant::now() + Duration::from_secs(8)),
             };
@@ -280,6 +322,11 @@ impl Servo {
     pub fn hide(&mut self) {
         self.pages.values_mut().for_each(|p| p.place = None);
     }
+    pub fn reposition(&mut self, id: u64, place: [i32; 4]) -> bool {
+        let Some(page) = self.pages.get_mut(&id) else { return false };
+        page.place = Some(place);
+        true
+    }
     /// Gives a page a place in the window, and starts its program first if needed.
     pub fn place(
         &mut self,
@@ -308,21 +355,30 @@ impl Servo {
     pub fn arrange(&mut self, parent: isize) {
         let above = self.above.map(|w| w.0 as isize);
         for (name, link) in &mut self.links {
-            let mut pages = vec![];
-            for (id, page) in self.pages.iter_mut().filter(|p| p.1.container == *name) {
-                if let Some([x, y, w, h]) = page.place {
-                    pages.push(json!({"id":id,"url":page.url.take(),"x":x,"y":y,"w":w,"h":h}));
+            let mut rects = Vec::new();
+            let mut opening = false;
+            for (&id, page) in &self.pages {
+                if page.container == *name && let Some(rect) = page.place {
+                    opening |= page.url.is_some();
+                    rects.push((id, rect));
                 }
             }
-            let mut layout = json!({"op":"layout","parent":parent,"above":above,"pages":pages});
-            if layout == link.layout {
+            let layout = Layout { parent, above, rects };
+            if !opening && link.layout.as_ref() == Some(&layout) {
                 continue;
             }
-            let _ = link.orders.send(layout.clone());
-            for page in layout["pages"].as_array_mut().into_iter().flatten() {
-                page["url"] = Value::Null;
-            }
-            link.layout = layout;
+            // Same order as Canvas::layout. The address travels only on creation.
+            let pages = layout.rects.iter().map(|(id, [x, y, w, h])| {
+                let mut row = vec![Value::from(*id), (*x).into(), (*y).into(), (*w).into(), (*h).into()];
+                if let Some(url) = self.pages.get_mut(id).and_then(|p| p.url.take()) {
+                    row.push(Value::String(url));
+                }
+                Value::Array(row)
+            }).collect();
+            let mut message = json!({"op":"layout","parent":parent,"above":above});
+            message["pages"] = Value::Array(pages);
+            let _ = link.orders.send(message);
+            link.layout = Some(layout);
         }
     }
     pub fn close(&mut self, id: u64) {

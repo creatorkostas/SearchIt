@@ -32,8 +32,8 @@ $stage = Join-Path $output ('stage-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $stage | Out-Null
 Copy-Item -LiteralPath $files -Destination $stage -Recurse
 $engine = @()
-if (Test-Path -LiteralPath (Join-Path $release 'searchit-servo.exe')) {
-    $engine = 'searchit-servo.exe','libEGL.dll','libGLESv2.dll'
+if (Test-Path -LiteralPath (Join-Path $release 'searchit_servo.dll')) {
+    $engine = 'searchit_servo.dll','libEGL.dll','libGLESv2.dll'
     foreach ($name in $engine) {
         Copy-Item -LiteralPath (Join-Path $release $name) -Destination $stage
     }

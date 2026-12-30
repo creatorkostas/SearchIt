@@ -14,7 +14,7 @@ assert(dir.includes('debug'))
 const root=mkdtempSync(join(tmpdir(),'searchit-ads-'))
 process.env.LOCALAPPDATA=root
 const exe=join(root,'searchit.exe')
-for(const name of ['searchit.exe','searchit-servo.exe','libEGL.dll','libGLESv2.dll','ubo-resources.json','ubo-scriptlets.js'])
+for(const name of ['searchit.exe','searchit_servo.dll','libEGL.dll','libGLESv2.dll','ubo-resources.json','ubo-scriptlets.js'])
  copyFileSync(join(dir,name),join(root,name))
 const rules=`/ad-lib.js$script,redirect=noop.js
 /denied.js$script

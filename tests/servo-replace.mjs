@@ -31,7 +31,7 @@ try{
   for(let i=0;i<200&&seen!==id;i++)await delay(100)
   assert.equal(seen,id)
   await delay(id===9?10000:700)
-  const mem=execFileSync('powershell',['-NoProfile','-Command',`$p=Get-CimInstance Win32_Process -Filter "Name='searchit-servo.exe' and ParentProcessId=${child.pid}";(Get-Process -Id $p.ProcessId).PrivateMemorySize64`],{encoding:'utf8'})
+  const mem=execFileSync('powershell',['-NoProfile','-Command',`$p=Get-CimInstance Win32_Process -Filter "Name='searchit.exe' AND CommandLine LIKE '%--servo-renderer %' and ParentProcessId=${child.pid}";(Get-Process -Id $p.ProcessId).PrivateMemorySize64`],{encoding:'utf8'})
   assert(Number(mem)>0,'Renderer unavailable')
   samples.push(Math.round(Number(mem)/2**20))
   resume.writeHead(id===9?204:200).end()

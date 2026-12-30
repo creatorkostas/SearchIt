@@ -19,7 +19,7 @@ public static IntPtr Find(IntPtr top,uint want){IntPtr target=IntPtr.Zero;EnumCh
 public static void Click(IntPtr h,int x,int y){var pt=(IntPtr)(y<<16|x);
 PostMessage(h,512,IntPtr.Zero,pt);PostMessage(h,513,(IntPtr)1,pt);PostMessage(h,514,IntPtr.Zero,pt);}
 }'
-$renderer=Get-CimInstance Win32_Process -Filter "Name='searchit-servo.exe' and ParentProcessId=$owner"
+$renderer=Get-CimInstance Win32_Process -Filter "Name='searchit.exe' AND CommandLine LIKE '%--servo-renderer %' and ParentProcessId=$owner"
 $top=(Get-Process -Id $owner).MainWindowHandle
 $h=[Motion]::Find($top,$renderer.ProcessId)
 $a=New-Object Motion+Rect

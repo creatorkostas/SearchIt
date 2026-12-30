@@ -25,7 +25,12 @@ try{
  await j('hide()')
  // Focus moves the toolbar and the outline to that page
  await j(`send('page',{id:${tab('/c')}.id})`);await until('focused page leads',`active().title==='/c'`);await same('split stays',names,'/a,/e,/c,/d')
- ok('outline follows',await j(`(()=>{const r=$('ring'),w=JSON.parse(previousLayout)[0].find(v=>v[0]===state.active);return !r.hidden&&r.offsetLeft===Math.round(w[1]-2)&&r.offsetTop===Math.round(w[2]-2)})()`))
+ ok('outline follows',await j(`(()=>{
+  const [panes,regions]=JSON.parse(previousLayout.geometry)
+  const [x,y]=regions[panes.find(v=>v[0]===state.active)[1]]
+  const ring=$('ring')
+  return !ring.hidden&&ring.offsetLeft===Math.round(x-2)&&ring.offsetTop===Math.round(y-2)
+ })()`))
  // Another tab shows alone, and the split waits
  await j(`${tab('/d')}.used=1`)
  await j(`select(${tab('/b')}.id)`);await same('other tab alone',names,'/b');ok('no outline',await j(`$('ring').hidden`))

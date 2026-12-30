@@ -74,7 +74,7 @@ try{
   assert.equal(completed,id,'frame did not finish, requests '+hits.size)
   await delay(1500)
   const {stdout}=await promisify(execFile)('powershell',['-NoProfile','-Command',
-   `$p=Get-CimInstance Win32_Process -Filter "Name='searchit-servo.exe' and ParentProcessId=${child.pid}";(Get-Process -Id $p.ProcessId).PrivateMemorySize64`])
+   `$p=Get-CimInstance Win32_Process -Filter "Name='searchit.exe' AND CommandLine LIKE '%--servo-renderer %' and ParentProcessId=${child.pid}";(Get-Process -Id $p.ProcessId).PrivateMemorySize64`])
   samples.push(Math.round(Number(stdout)/2**20))
   assert(samples.at(-1)>0,'Missing renderer memory sample')
   console.log('Discarded frames',id,'Servo private MiB',samples.at(-1))

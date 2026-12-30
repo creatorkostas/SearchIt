@@ -6103,6 +6103,7 @@ version = "0.2.1"
 dependencies = [
  "adblock",
  "base64 0.22.1",
+ "bincode",
  "cookie 0.18.3",
  "dpi",
  "euclid",
@@ -6113,7 +6114,9 @@ dependencies = [
  "serde_json",
  "servo",
  "servo-media-mediafoundation",
+ "servo-paint-api",
  "url",
+ "webrender_api",
  "windows",
  "windows-sys 0.59.0",
  "winit",

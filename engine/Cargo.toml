@@ -1,8 +1,14 @@
-# The Servo engine as a separate program, so SearchIt itself builds without it.
+# Optional engine loaded only in SearchIt's renderer processes.
 [package]
 name = "searchit-servo"
 version = "0.2.1"
 edition = "2024"
+autobins = false
+
+[lib]
+name = "searchit_servo"
+path = "src/main.rs"
+crate-type = ["cdylib"]
 
 [workspace]
 
@@ -29,6 +35,11 @@ windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_Cont
 
 [build-dependencies]
 winresource = "0.1"
+
+[dev-dependencies]
+bincode = "1.3"
+paint_api = { package = "servo-paint-api", path = "../servo/components/shared/paint" }
+webrender_api = "0.70"
 
 # The same as in Servo's own Cargo.toml.
 [patch.crates-io]

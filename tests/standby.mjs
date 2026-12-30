@@ -24,7 +24,7 @@ try{
   assert.fail('Timed out waiting for '+expr)
  }
  const helper=()=>execFileSync('powershell',['-NoProfile','-Command',
-  `(Get-CimInstance Win32_Process -Filter "Name='searchit-servo.exe' and ParentProcessId=${app.child.pid}").ProcessId -join ' '`
+  `(Get-CimInstance Win32_Process -Filter "Name='searchit.exe' AND CommandLine LIKE '%--servo-renderer %' and ParentProcessId=${app.child.pid}").ProcessId -join ' '`
  ],{encoding:'utf8'}).trim()
  await until('warmId===active().id')
  await until('warmId==null')
@@ -39,6 +39,14 @@ try{
  await until('active().title==="/first"&&active().servo&&!active().loading')
  const pid=helper()
  assert.match(pid,/^\d+$/)
+ const identity=execFileSync('powershell',['-NoProfile','-Command',`
+  $hostProcess=Get-Process -Id ${app.child.pid}
+  $renderer=Get-Process -Id ${pid}
+  if($hostProcess.Path -ne $renderer.Path){throw 'Different renderer image'}
+  if($hostProcess.Modules.ModuleName -contains 'searchit_servo.dll'){throw 'Engine leaked into desktop process'}
+  if($renderer.Modules.ModuleName -notcontains 'searchit_servo.dll'){throw 'Missing renderer module'}
+  $renderer.ProcessName`],{encoding:'utf8'}).trim()
+ assert.equal(identity.toLowerCase(),'searchit')
  for(let i=0;i<2;i++){
   await js('closeTab(active().id)')
   await delay(9500)

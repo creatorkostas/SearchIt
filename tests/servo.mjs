@@ -5,7 +5,7 @@ import {mkdirSync,writeFileSync,rmSync} from 'node:fs'
 const exe=resolve(process.argv[2])
 const mediaCycles=Number(process.argv.find(arg=>arg.startsWith('--media-cycles='))?.split('=')[1]??1)
 assert(Number.isInteger(mediaCycles)&&mediaCycles>=1&&mediaCycles<=30,'Expected 1 to 30 media cycles')
-if(!existsSync(join(dirname(exe),'searchit-servo.exe'))){console.log('skipped: run scripts/build-servo.ps1 first');process.exit(0)}
+if(!existsSync(join(dirname(exe),'searchit_servo.dll'))){console.log('skipped: run scripts/build-servo.ps1 first');process.exit(0)}
 const asked=[],clicks=[],told=[],pendingScripts=new Set()
 // Pages with media tell what they saw. The films show red, green, blue and yellow, a second each.
 const watch=`const v=document.querySelector('video'),say=(...a)=>fetch('/said?'+a.join('-')),on=(t,n)=>new Promise(r=>t.addEventListener(n,r,{once:true}))
@@ -89,7 +89,7 @@ const acceptSwitch=async()=>{
  assert((await tab()).servo,'no automatic switch')
  await shell.js("$('toast').querySelector('button').click()")
 }
-const helpers=()=>execFileSync('powershell',['-NoProfile','-Command',`(Get-CimInstance Win32_Process -Filter "Name='searchit-servo.exe' and ParentProcessId=${child.pid}").ProcessId -join ' '`],{encoding:'utf8'}).trim().split(' ').filter(Boolean)
+const helpers=()=>execFileSync('powershell',['-NoProfile','-Command',`(Get-CimInstance Win32_Process -Filter "Name='searchit.exe' AND CommandLine LIKE '%--servo-renderer %' and ParentProcessId=${child.pid}").ProcessId -join ' '`],{encoding:'utf8'}).trim().split(' ').filter(Boolean)
 // Clicks inside the window of Servo without moving the user's mouse. x counts from its left side.
 const click=(x,y)=>execFileSync('powershell',['-NoProfile','-Command',`Add-Type 'using System;using System.Text;using System.Runtime.InteropServices;public class W{
 public delegate bool F(IntPtr h,IntPtr l);[DllImport("user32.dll")]public static extern bool EnumChildWindows(IntPtr h,F f,IntPtr l);[DllImport("user32.dll")]public static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);[DllImport("user32.dll")]public static extern bool PostMessage(IntPtr h,uint m,IntPtr w,IntPtr l);
@@ -190,6 +190,6 @@ public static string Look(IntPtr top,uint want){int all=0,shown=0;EnumChildWindo
  await until('its click',()=>clicks.length===1);const width=await shell.js('innerWidth-(mode()==="vertical"?248:16)');assert(Math.abs(+clicks[0].split('-')[3]-width)<20,clicks[0]+' in '+width)
  console.log('ok: servo')
 }finally{await stop();server.close()}
-await delay(3000);const left=execFileSync('powershell',['-NoProfile','-Command',`(Get-Process searchit-servo -ErrorAction Ignore | Where-Object Path -eq '${join(dirname(exe),'searchit-servo.exe')}').Count`],{encoding:'utf8'}).trim()
+await delay(3000);const left=execFileSync('powershell',['-NoProfile','-Command',`@(Get-CimInstance Win32_Process -Filter "Name='searchit.exe' AND CommandLine LIKE '%--servo-renderer %' AND ParentProcessId=${child.pid}").Count`],{encoding:'utf8'}).trim()
 if(left!=='0'&&left!=='')console.log('note: Servo programs still running:',left)
 process.exit()

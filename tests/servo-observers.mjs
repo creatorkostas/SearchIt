@@ -80,7 +80,7 @@ await once(server,'listening')
 const {child,shell,stop}=await start(resolve(process.argv[2]||'target/debug/searchit.exe'),'servo-observers-'+process.pid)
 const memory=()=>{
  const output=execFileSync('powershell',['-NoProfile','-Command',
-  `$p=Get-CimInstance Win32_Process -Filter "Name='searchit-servo.exe' and ParentProcessId=${child.pid}";(Get-Process -Id $p.ProcessId).PrivateMemorySize64`],{encoding:'utf8'})
+  `$p=Get-CimInstance Win32_Process -Filter "Name='searchit.exe' AND CommandLine LIKE '%--servo-renderer %' and ParentProcessId=${child.pid}";(Get-Process -Id $p.ProcessId).PrivateMemorySize64`],{encoding:'utf8'})
  assert(Number(output)>0,'Renderer unavailable')
  return Math.round(Number(output)/2**20)
 }

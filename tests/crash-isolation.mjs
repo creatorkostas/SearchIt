@@ -58,7 +58,7 @@ try{
  const sibling=await page('/sibling','default',true)
  await js(`panes=[${servo},${kept},${sibling}];select(${kept})`)
  const helper=execFileSync('powershell',['-NoProfile','-Command',`
-  (Get-CimInstance Win32_Process -Filter "Name='searchit-servo.exe' AND ParentProcessId=${app.child.pid}" |
+  (Get-CimInstance Win32_Process -Filter "Name='searchit.exe' AND CommandLine LIKE '%--servo-renderer %' AND ParentProcessId=${app.child.pid}" |
    Where-Object { $_.CommandLine.Contains('${join(profileRoot(profile),'servo-default').replaceAll("'","''")}') }).ProcessId -join ' '`],{encoding:'utf8'}).trim()
  assert.match(helper,/^[1-9]\d+$/,'expected one test-owned Servo helper')
  process.kill(Number(helper))

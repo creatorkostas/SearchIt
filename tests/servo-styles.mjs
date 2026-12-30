@@ -85,7 +85,7 @@ try{
    }|ForEach-Object ProcessId)
    $ids+=$next
   }while($next.Count)
-  $engine=Get-Process -Id $ids -ErrorAction Ignore|Where-Object Name -eq searchit-servo
+  $engine=Get-Process -Id $ids -ErrorAction Ignore|Where-Object { $_.Id -ne $ids[0] -and $_.Name -eq "searchit" }
   $samples=foreach($i in 1..3){
    $ram=@(Get-CimInstance Win32_PerfRawData_PerfProc_Process|Where-Object IDProcess -In $ids)
    if($ram.Count -ne $ids.Count -or $engine.Id -notin $ram.IDProcess){throw 'incomplete sample'}

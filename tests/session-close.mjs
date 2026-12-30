@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
 import {once} from 'node:events'
-import {readFileSync} from 'node:fs'
+import {mkdirSync,readFileSync,rmdirSync} from 'node:fs'
 import {join} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 import {profileRoot,start} from './ui.mjs'
@@ -28,6 +28,18 @@ try{
  })()`))
  await delay(500)
  assert.equal(saved().checkpoint,2,'a title update delayed a normal save')
+ // Simulate a transient failure creating the temporary file on a fresh snapshot.
+ // The last good file must remain intact and retry without another user action.
+ const blocked=join(profileRoot(profile),'session.tmp')
+ mkdirSync(blocked)
+ try{
+  await js('sessionFields.clear();sessionSeq=0;state.checkpoint=3;flush()')
+  for(let i=0;i<80&& !await js('sessionSeq===0');i++)await delay(10)
+  assert(await js('sessionSeq===0'),'missing resync after write failure')
+  assert.equal(saved().checkpoint,2)
+ }finally{rmdirSync(blocked)}
+ for(let i=0;i<80&&saved().checkpoint!==3;i++)await delay(25)
+ assert.equal(saved().checkpoint,3,'no retry after the first snapshot failed')
  const before=saved().tabs.length
  // Hold the debounce timer to make the close-before-save race deterministic.
  await js("fresh();clearTimeout(timer)")

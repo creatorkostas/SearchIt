@@ -1921,6 +1921,7 @@ version = "0.2.1"
 dependencies = [
  "adblock",
  "rusqlite",
+ "serde",
  "serde_json",
  "tao",
  "tiktoken-rs",

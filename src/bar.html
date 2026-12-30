@@ -297,9 +297,80 @@ function save(){
 }
 // Live details of a page (loading, sound) mean nothing after a restart.
 const savedTab=({id,url,title,container,space,pin,all,used,hiddenAt,sleep,group,resume})=>({id,url,title,container,space,pin,all,used,hiddenAt,sleep,group,resume})
+// Remember values rather than object identity: a title, bookmark or download
+// can change in place. History and bookmark tuples share their immutable text.
+const sessionLists=new Set(['tabs','history','bookmarks','archive','downloads','log'])
+let sessionSeq=0,sessionFields=new Map(),sessionRetryAt=-Infinity
+function listChange(key,rows,old){
+ if(key==='tabs'&&old?.length===rows.length){
+  // Selecting two distant tabs changes their timestamps, not the rows between.
+  const patch=[]
+  for(let i=0;i<rows.length;i++){
+   const row=rows[i]
+   let equal=true
+   for(const k in row)if(row[k]!==old[i][k]){equal=false;break}
+   if(equal)continue
+   const last=patch.at(-1)
+   if(last&&last[0]+last[1]===i){last[1]++;last[2].push(row)}
+   else patch.push([i,1,[row]])
+  }
+  return patch.length?{next:rows,patch}:undefined
+ }
+ const tuples=key==='history'||key==='bookmarks'
+ const same=(row,prev)=>{
+  if(key==='tabs'){for(const k in row)if(row[k]!==prev[k])return false;return true}
+  if(!tuples)return JSON.stringify(row)===prev
+  return row.length===prev.length&&row.every((v,i)=>v===prev[i])
+ }
+ let start=0,tail=0
+ const limit=Math.min(rows.length,old?.length||0)
+ while(start<limit&&same(rows[start],old[start]))start++
+ if(old&&start===rows.length&&start===old.length)return
+ while(start+tail<limit&&same(rows[rows.length-1-tail],old[old.length-1-tail]))tail++
+ // A revisit moves a row to the front. A new visit at the history limit
+ // evicts the last row. Both operations preserve the intervening entries.
+ if(key==='history'&&old?.length===rows.length&&start+tail+2<limit){
+  const end=limit-tail-1
+  let i=start
+  while(i<end&&same(rows[i+1],old[i]))i++
+  if(i===end){
+   const next=old.slice()
+   next.splice(end,1);next.splice(start,0,rows[start].slice())
+   return {next,patch:[[start,0,[rows[start]]],[end,1,[]]]}
+  }
+ }
+ const changed=rows.slice(start,rows.length-tail)
+ const count=(old?.length||0)-start-tail
+ const copy=key==='tabs'?changed:changed.map(row=>tuples?row.slice():JSON.stringify(row))
+ // A large import can exceed the JS argument limit for splice(...items).
+ const next=old?old.slice(0,start).concat(copy,old.slice(start+count)):copy
+ return {next,patch:[[start,count,changed]]}
+}
 function flush(){
  clearTimeout(timer);saveDeadline=undefined
- if(!privateMode)send('save',{state:{...state,tabs:state.tabs.map(savedTab)}})
+ if(privateMode)return
+ const set=Object.create(null),lists=Object.create(null),next=new Map()
+ for(const [key,value] of Object.entries(state)){
+  const old=sessionFields.get(key)
+  if(sessionLists.has(key)&&Array.isArray(value)){
+   const change=listChange(key,key==='tabs'?value.map(savedTab):value,Array.isArray(old)?old:null)
+   if(change)lists[key]=change.patch
+   next.set(key,change?.next??old)
+  }else if(key==='icons'){
+   const names=Object.keys(value),previous=old&&Object.keys(old)
+   if(old&&names.length===previous.length&&names.every((k,i)=>k===previous[i]&&value[k]===old[k]))next.set(key,old)
+   else{set[key]=value;next.set(key,{...value})}
+  }else{
+   const encoded=JSON.stringify(value)
+   if(encoded===undefined)continue
+   if(encoded!==old)set[key]=value
+   next.set(key,encoded)
+  }
+ }
+ const remove=[...sessionFields.keys()].filter(k=>!next.has(k))
+ if(sessionSeq&&!remove.length&&!Object.keys(set).length&&!Object.keys(lists).length)return
+ send('save',{seq:sessionSeq+1,set,lists,remove})
+ sessionFields=next;sessionSeq++
 }
 function node(tag,text,cls=''){const e=document.createElement(tag);e.className=cls;e.textContent=text;return e}
 function btn(text,fn,cls='',art){const e=node('button',text,cls);if(art)e.prepend(icon(art));e.onclick=fn;return e}
@@ -359,11 +430,11 @@ function layout(){
   if(!living.has(t.id)){living.set(t.id,t);t.zoom=1;t.servo=wantsServo(t);t.audio=t.muted=t.mini=false}
   t.viewWidth=w;t.viewHeight=h
   const at=visible.findIndex(v=>v.id===t.id);if(at>=0)visible.splice(at,1)
-  visible.push({id:t.id,container:t.container,url:t.url,x,y,w,h,servo:t.servo})
-  regions.push([x,y,w,h,r,false])
+  visible.push({id:t.id,container:t.container,url:t.url,rect:regions.length,servo:t.servo})
+  regions.push([x,y,w,h,r])
  }
  const robot=state.tabs.find(t=>t.agent)
- if(robot&&!robot.crashed)visible.push({id:robot.id,container:robot.container,url:robot.url,x:page.x,y:page.y,w:page.w,h:page.h})
+ if(robot&&!robot.crashed)visible.push({id:robot.id,container:robot.container,url:robot.url,rect:[page.x,page.y,page.w,page.h]})
  const [half,tall]=dividers(page,covered||peek?0:all.length)
  if(covered)put(t,0,0,innerWidth,innerHeight,0)
  else{
@@ -387,10 +458,18 @@ function layout(){
  if(!$('agent').hidden)$('agent').style.cssText=`left:${page.x+(page.w-$('agent').offsetWidth)/2}px;top:${page.y+10}px`
  for(const el of [!wide&&$('side'),panel,$('toast'),$('agent'),previewCard])
   if(el&&!el.hidden)regions.push([el.offsetLeft,el.offsetTop,el.offsetWidth,el.offsetHeight,12,true])
- const geometry=JSON.stringify([visible.map(v=>[v.id,v.x,v.y,v.w,v.h]),regions,devicePixelRatio])
- if(geometry===previousLayout)return
- previousLayout=geometry
- send('layout',{visible,regions})
+ // [tab, region index (or an inline automation rect), engine, URL?, container?].
+ // Resizing an existing pane only needs its rectangle, even on a long URL.
+ const rows=visible.map(v=>[v.id,v.rect,+!!v.servo])
+ const geometry=JSON.stringify([rows,regions,devicePixelRatio])
+ if(geometry===previousLayout?.geometry)return
+ for(const [i,v] of visible.entries()){
+  if(!previousLayout?.rows.some(row=>row[0]===v.id&&row[2]===rows[i][2])){
+   rows[i].push(v.url,v.container)
+  }
+ }
+ send('layout',{visible:rows,regions})
+ previousLayout={geometry,rows}
  // A link can open a different tab or container. Discard only the unused
  // blank, even when the new page lives in a separate WebView2 environment.
  if(warmId&&!state.extension&&t?.url&&visible.some(v=>v.id===t.id)){
@@ -2033,6 +2112,15 @@ function failedPages(ids,servo){
  })
 }
 window.receive=([type,i,value,flag,extra,site,servo])=>{
+ if(type==='resync-session'){
+  sessionSeq=0;sessionFields.clear()
+  // Retry a transient write failure even for the first snapshot, but stop
+  // bouncing messages if the drive is full or the file stays locked.
+  const now=performance.now()
+  if(now-sessionRetryAt>5000){sessionRetryAt=now;clearTimeout(timer);timer=setTimeout(flush,250)}
+  else toast('Could not save this session')
+  return
+ }
  if(type==='memory'){applyPressure(i);return}
  if(type==='resources'){resourceView?.(i);return}
  if(type==='snapshots'){
@@ -2049,6 +2137,7 @@ window.receive=([type,i,value,flag,extra,site,servo])=>{
   return
  }
  if(type==='init'){
+ sessionSeq=0;sessionFields.clear()
  servoHere=servo
  if(i)state={...state,...i,keys:{...defaults,...i.keys}}
  state.splits=Object.assign(Object.create(null),state.splits)

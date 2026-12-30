@@ -39,7 +39,7 @@ public class PlaybackWindow {
 }
 '@
 function Read-BrowserTree {
-    $all = Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate,Name |
+    $all = Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate,Name,CommandLine |
         Where-Object CreationDate -ge $since.AddMilliseconds(-20)
     $ids = @($OwnerId)
     do {
@@ -53,7 +53,7 @@ for ($i=0; $i -lt $Samples; $i++) {
     $browser.Refresh()
     if ($browser.HasExited) { throw 'Browser closed during sampling' }
     $tree = @(Read-BrowserTree)
-    $servo = @($tree | Where-Object { $_.ParentProcessId -eq $OwnerId -and $_.Name -eq 'searchit-servo.exe' })
+    $servo = @($tree | Where-Object { $_.ParentProcessId -eq $OwnerId -and $_.Name -eq 'searchit.exe' -and $_.CommandLine -like '*--servo-renderer *' })
     if ($servo.Count -ne 1) { throw 'Expected one Servo renderer' }
     $wheel = if ($i -ge $scrollStart -and $i -lt $scrollStart + 8) {
         if (($i - $scrollStart) % 2) { 120 } else { -120 }

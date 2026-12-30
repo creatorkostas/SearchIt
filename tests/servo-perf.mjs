@@ -58,7 +58,7 @@ try{
     PostMessage(h,512,IntPtr.Zero,xy);PostMessage(h,513,(IntPtr)1,xy);PostMessage(h,514,IntPtr.Zero,xy);
     System.Threading.Thread.Sleep(180);
    }return false;},IntPtr.Zero);}}'
-  $renderer=Get-CimInstance Win32_Process -Filter "Name='searchit-servo.exe' and ParentProcessId=${child.pid}"
+  $renderer=Get-CimInstance Win32_Process -Filter "Name='searchit.exe' AND CommandLine LIKE '%--servo-renderer %' and ParentProcessId=${child.pid}"
   [W]::Run((Get-Process -Id ${child.pid}).MainWindowHandle,$renderer.ProcessId)`)).split(/\s+/).map(Number)
   for(let i=0;i<60&&replies.length<32;i++)await delay(100)
   assert.equal(sent.length,32)
@@ -73,7 +73,7 @@ try{
   $ids=@(${child.pid})
   do {$next=@($all|Where-Object {$_.ParentProcessId -in $ids -and $_.ProcessId -notin $ids}|ForEach-Object ProcessId);$ids+=$next}while($next.Count)
   $ps=Get-Process -Id $ids -ErrorAction Ignore
-  $renderer=$ps|Where-Object Name -eq searchit-servo
+  $renderer=$ps|Where-Object { $_.Id -ne $ids[0] -and $_.Name -eq "searchit" }
   if(!$renderer){throw 'Missing renderer'}
   "Private MiB  Servo $([int](($renderer|Measure-Object PM -Sum).Sum/1MB))  tree $([int](($ps|Measure-Object PM -Sum).Sum/1MB))"`))
  }

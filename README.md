@@ -197,7 +197,7 @@ The desktop window asks GitHub for the latest release shortly after launch and o
 To publish a release:
 
 1. Update the version in Cargo.toml and engine/Cargo.toml. Run **cargo build --release** and **.\scripts\build-servo.ps1** to build both programs and update their lockfiles.
-2. Run **.\scripts\package.ps1** to create the ZIP, installer and **SHA256SUMS.txt**. The first run downloads Inno Setup into target\inno and checks its SHA-256 digest. Check that the ZIP contains **searchit-servo.exe**, **libEGL.dll** and **libGLESv2.dll**.
+2. Run **.\scripts\package.ps1** to create the ZIP, installer and **SHA256SUMS.txt**. The first run downloads Inno Setup into target\inno and checks its SHA-256 digest. Check that the ZIP contains **searchit_servo.dll**, **libEGL.dll** and **libGLESv2.dll**.
 3. Commit and push the source and tag the release commit with **v** plus the version. Attach **SHA256SUMS.txt**, **SearchIt-Setup.exe** and **SearchIt-Windows-x64.zip** to the GitHub release. Keep these names unchanged so the download links and updater continue to work.
 
 Drafts and pre-releases are not offered. The repository must be public and match **repository** in Cargo.toml.
@@ -224,7 +224,7 @@ The extension is the original Manifest V2 package. With WebView2 159 its network
 
 ## Servo, the second engine
 
-Settings > Web engine chooses between WebView2, the default, and Servo, a browser engine written in Rust. The choice appears once the Servo program sits next to searchit.exe.
+Settings > Web engine chooses between WebView2, the default, and Servo, a browser engine written in Rust. Development builds load **searchit_servo.dll** in a **searchit.exe --servo-renderer** child process for each active Servo container. The main window stays open if a renderer crashes. The v0.2.1 downloads use the earlier **searchit-servo.exe** helper. Keep the engine files bundled with your version of SearchIt together.
 
 The Windows releases include the engine. To build it yourself, build SearchIt first. In PowerShell 7 or later, initialize the pinned Servo revision and build the engine from the SearchIt directory.
 
@@ -233,7 +233,7 @@ git submodule update --init servo
 .\scripts\build-servo.ps1
 ```
 
-The script needs Visual Studio with C++, Rust, Git and [uv](https://docs.astral.sh/uv/), which gives it Python. It fetches the Servo code and Clang's library, and puts **searchit-servo.exe**, **libEGL.dll** and **libGLESv2.dll** next to the debug and release builds. Keep the three together. The first build compiles all of Servo: about 20 minutes on a PC with 12 cores, and 10 to 15 GB of disk space. Later ones compile only what changed.
+The script needs Visual Studio with C++, Rust, Git and [uv](https://docs.astral.sh/uv/), which gives it Python. It fetches the Servo code and Clang's library, and puts **searchit_servo.dll**, **libEGL.dll** and **libGLESv2.dll** next to the debug and release builds. Keep the three together. The first build compiles all of Servo: about 20 minutes on a PC with 12 cores, and 10 to 15 GB of disk space. Later ones compile only what changed.
 
 With Servo chosen, Google Accounts, YouTube and other sign-in forms stay in Servo. Passwords saved in WebView2 are not filled in Servo. Blank pages, playback failures and crashes offer a switch to WebView2 for that tab. The page menu remembers a manual engine choice for the site. Settings can clear these choices. On the first launch after this update, SearchIt removes old Google Accounts and YouTube exceptions because previous versions added them automatically.
 
