@@ -10,7 +10,7 @@ SearchIt is a Windows browser for everyday browsing and AI agents. Organize tabs
 
 SearchIt is written in Rust. It uses Microsoft Edge WebView2 by default. Both Windows downloads include the experimental [SearchIt fork of Servo](https://github.com/creatorkostas/servo). Switch engines in **Settings → Search and tabs → Web engine**.
 
-**New in v0.2.2** · Middle-click a link to open it in a background tab. Open **Settings → Appearance** to adjust sidebar width, tab spacing and page corners. Tab previews now keep the WebView2 page at full size.
+**New in v0.2.3** · Choose a custom workspace colour with the colour picker or a hex code. Under **Settings → Appearance**, adjust browser text size, tab shape and address bar width. Website zoom stays the same.
 
 ## Features
 
@@ -224,7 +224,7 @@ The extension is the original Manifest V2 package. With WebView2 159 its network
 
 ## Servo, the second engine
 
-Settings → Search and tabs → Web engine chooses between WebView2, the default, and Servo, a browser engine written in Rust. SearchIt v0.2.2 loads **searchit_servo.dll** in a **searchit.exe --servo-renderer** child process for each active Servo container. The main window stays open if a renderer crashes. The v0.2.1 downloads use the earlier **searchit-servo.exe** helper. Keep the engine files bundled with your version of SearchIt together.
+Settings → Search and tabs → Web engine chooses between WebView2, the default, and Servo, a browser engine written in Rust. SearchIt loads **searchit_servo.dll** in a **searchit.exe --servo-renderer** child process for each active Servo container. The main window stays open if a renderer crashes. The v0.2.1 downloads use the earlier **searchit-servo.exe** helper. Keep the engine files bundled with your version of SearchIt together.
 
 The Windows releases include the engine. To build it yourself, build SearchIt first. In PowerShell 7 or later, initialize the pinned Servo revision and build the engine from the SearchIt directory.
 
