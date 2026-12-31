@@ -481,7 +481,8 @@ function layout(){
    if(o===t)Object.assign($('ring').style,{left:x-2+'px',top:y-2+'px',width:w+4+'px',height:h+4+'px'})
   })
   if(peek){
-   const g={x:page.x+page.w*.08,y:page.y+22,w:page.w*.84,h:page.h-44}
+   const w=Math.min(412,page.w),h=Math.min(649,page.h)
+   const g=peek.extensionPopup?{x:page.x+page.w-w,y:page.y,w,h}:{x:page.x+page.w*.08,y:page.y+22,w:page.w*.84,h:page.h-44}
    Object.assign($('glance').style,{left:g.x+'px',top:g.y+'px',width:g.w+'px',height:g.h+'px'})
    regions.push([g.x,g.y,g.w,g.h,14,true])
    put(peek,g.x+6,g.y+43,g.w-12,g.h-49,9)
@@ -1343,8 +1344,9 @@ function library(key,query='',folder=''){
  if(action)bar.append(action)
  sheet('Library',bar,out);panel.dataset.view=key;find.focus()
 }
-function glance(url){
- dismiss();peek={id:++next,url,container:active().container,space:state.space,pin:false}
+function glance(url,extensionPopup=false){
+ dismiss();peek={id:++next,url,container:active().container,space:state.space,pin:false,extensionPopup}
+ $('keep').hidden=extensionPopup
  shut();render();send('page',{id:peek.id})
 }
 const splittable=t=>t?.url&&!t.crashed&&!t.insecure
@@ -1415,7 +1417,7 @@ const nav=op=>{
 const cycle=n=>{const tabs=stripState.order;select(tabs[(tabs.indexOf(active())+n+tabs.length)%tabs.length].id,true)}
 const actions={New:()=>{if(active()?.url||active()?.settings)fresh();else focusAddress()},Close:()=>closeTab(state.active),Address:focusAddress,Bookmark:bookmark,History:()=>library('history'),Downloads:()=>library('downloads'),Open:()=>send('pick',{what:'page'}),Private:()=>send('private'),Compact:()=>{state.layout=state.layout==='compact'?'vertical':'compact';reveal=false;hide()},Split:split,Glance:()=>ask('Preview a page',s=>glance(urlFor(s)),'Search or enter address','Preview'),Reopen:reopen,Next:()=>cycle(1),Command:()=>{if(!panel.hidden&&panel.dataset.view==='command')hide();else commandBar()}}
 const arts={New:'plus',Close:'stop',Address:'search',Bookmark:'star',History:'clock',Downloads:'save',Private:'mask',Compact:'side',Split:'split',Glance:'peek',Reopen:'undo',Next:'move',Open:'folder'}
-const defaultTools=['Command','Split']
+const defaultTools=['Extensions','Command','Split']
 const toolOptions={
  Command:['search',labels.Command,actions.Command],Split:['split',labels.Split,actions.Split],
  Downloads:['save',labels.Downloads,actions.Downloads],History:['clock',labels.History,actions.History],
@@ -1868,7 +1870,8 @@ function extensions(){
     layout()
    },'soft')
    const review=btn('Review update',()=>requestStore(engage().id,container,extensionId),'soft')
-   const item=setting(ext.name,ext.version?'Version '+ext.version+' · '+ext.id:ext.id,...(ext.review&&ext.enabled?[review]:[]),choice([[false,'Off'],[true,'On']],ext.enabled,enable=>request({extensionId,enable})),remove)
+   const openPopup=ext.enabled&&ext.popup?[btn('Open',()=>glance(ext.popup,true),'solid')]:[]
+   const item=setting(ext.name,ext.version?'Version '+ext.version+' · '+ext.id:ext.id,...openPopup,...(ext.review&&ext.enabled?[review]:[]),choice([[false,'Off'],[true,'On']],ext.enabled,enable=>request({extensionId,enable})),remove)
    out.append(item)
   }
   layout()

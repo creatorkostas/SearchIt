@@ -450,8 +450,10 @@ pub fn manage_extensions(
                     let mut name = PWSTR::null();
                     ext.Name(&mut name)?;
                     let review = store.join(format!(".review-{id}")).is_file();
-                    let version = crate::store::installed(&store,&id).map(|m|m["version"].clone());
-                    rows.push(json!({"id":id,"name":take_pwstr(name),"enabled":enabled,"review":review,"version":version}));
+                    let manifest = crate::store::installed(&store, &id);
+                    let popup = manifest.as_ref().and_then(|m| crate::store::popup(&id, m));
+                    let version = manifest.map(|m| m["version"].clone());
+                    rows.push(json!({"id":id,"name":take_pwstr(name),"enabled":enabled,"review":review,"version":version,"popup":popup}));
                 }
                 reply(json!({"rows":rows}))
             }),

@@ -947,10 +947,18 @@ impl Browser {
                     let rect = [0usize, 1, 2, 3].map(|j| bounds_row[j].as_f64().unwrap_or_default());
                     if !self.tabs.contains_key(&i) {
                         let url = r[2].as_str().unwrap_or("");
+                        let container = r[3].as_str().unwrap_or("default");
+                        let popup = !self.agent && !self.private && safe_name(container)
+                            && url.strip_prefix("chrome-extension://")
+                                .and_then(|path| path.split_once('/'))
+                                .and_then(|(id, _)| {
+                                    let store = self.folder(container).join("store-extensions");
+                                    store::popup(id, &store::installed(&store, id)?)
+                                }).as_deref() == Some(url);
                         self.create_at(
                             i,
-                            r[3].as_str().unwrap_or("default"),
-                            if page_url(url) { url } else { "" },
+                            container,
+                            if page_url(url) || popup { url } else { "" },
                             bounds(rect[0], rect[1], rect[2], rect[3]),
                         )?;
                     }

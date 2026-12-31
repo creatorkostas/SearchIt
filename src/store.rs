@@ -188,6 +188,22 @@ pub fn installed(store: &Path, id: &str) -> Option<Value> {
     serde_json::from_slice(&bytes).ok()
 }
 
+/// Only expose the popup declared by this extension, on its own origin.
+pub fn popup(id: &str, manifest: &Value) -> Option<String> {
+    if !valid_id(id) {
+        return None;
+    }
+    let path = manifest["action"]["default_popup"]
+        .as_str()
+        .or_else(|| manifest["browser_action"]["default_popup"].as_str())?;
+    if path.trim().is_empty() {
+        return None;
+    }
+    let base = url::Url::parse(&format!("chrome-extension://{id}/")).ok()?;
+    let url = base.join(path).ok()?;
+    url.as_str().starts_with(base.as_str()).then(|| url.to_string())
+}
+
 pub struct Package {
     previous: Option<Value>,
     pub id: String,
