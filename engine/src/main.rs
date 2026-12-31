@@ -135,6 +135,7 @@ struct App {
     /// Next page checks, earliest deadline last. The event loop sleeps until
     /// then, without holding a thread or a WebView alive per navigation.
     checks: RefCell<Vec<(Instant, u64, u32, bool)>>,
+    auto_reject: Cell<bool>,
     debug: Cell<bool>,
     next_measure: Cell<Option<Instant>>,
     ticks: Cell<u32>,
@@ -382,6 +383,7 @@ impl App {
                 }
             }
             "pause" => *self.paused.borrow_mut() = names("sites"),
+            "autoReject" => self.auto_reject.set(a["on"] == true),
             "debug" => {
                 let on = a["on"] == true;
                 if self.debug.replace(on) != on {
@@ -618,9 +620,14 @@ impl App {
         let scripts = UserContentManager::new(servo);
         for script in [
             include_str!("../../src/privacy.js"),
+            include_str!("../../src/fingerprint.js"),
             include_str!("../../src/typed.js"),
             include_str!("play.js"),
         ] {
+            scripts.add_script(Rc::new(UserScript::new(script.to_owned(), None)));
+        }
+        if self.auto_reject.get() {
+            let script = include_str!("../../src/auto-reject.js");
             scripts.add_script(Rc::new(UserScript::new(script.to_owned(), None)));
         }
         if self.debug.get() {
@@ -1511,6 +1518,7 @@ fn run_renderer() -> Result<(), Box<dyn std::error::Error>> {
         canvas: RefCell::default(),
         retire_canvas: Cell::default(),
         minimized: Cell::default(),
+        auto_reject: Cell::new(true),
         debug: Cell::default(),
         checks: RefCell::default(),
         next_measure: Cell::default(),
