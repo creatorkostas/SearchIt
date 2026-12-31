@@ -159,14 +159,6 @@ h2{font-size:17px;font-weight:600;margin:0}p{margin:0;line-height:1.5;text-wrap:
 #glance{border-radius:14px;z-index:4}#glance>div{display:flex;align-items:center;gap:6px;height:42px;padding:0 7px 0 14px}
 #ring{position:fixed;border:2px solid var(--accent);border-radius:12px;pointer-events:none}
 .rim{position:fixed;z-index:9}
-#printPage{display:none}
-@media print{
- body:has(#printPage){height:auto;overflow:visible;background:white;color:black;font:11pt/1.5 Georgia,serif}
- body:has(#printPage)>:not(#printPage){display:none!important}
- #printPage{display:block;overflow-wrap:anywhere;white-space:pre-wrap}
- #printPage img{display:block;max-width:100%;max-height:90vh}
- #printPage pre{white-space:pre-wrap}
-}
 .private #side,.private header{--accent:oklch(.8 .1 300)}
 @media(prefers-reduced-motion:reduce){*,:root{transition:none!important}#panel>*{animation:none}}
 .tool-link{width:100%;padding:12px;gap:12px}
@@ -275,7 +267,7 @@ const fixed=['Tab','Shift+Tab','1','2','3','4','5','6','7','8','9','F11','+','Sh
 const tints={Lagoon:[195,.045],Moss:[150,.045],Ember:[48,.05],Rose:[5,.045],Iris:[290,.045],Graphite:[230,.008]}
 const engines={ddg:['DuckDuckGo','https://duckduckgo.com/?q='],g:['Google','https://www.google.com/search?q='],b:['Bing','https://www.bing.com/search?q='],br:['Brave Search','https://search.brave.com/search?q=']}
 const bangs={w:'https://en.wikipedia.org/wiki/Special:Search?search=',gh:'https://github.com/search?q=',yt:'https://www.youtube.com/results?search_query=',mdn:'https://developer.mozilla.org/en-US/search?q=',so:'https://stackoverflow.com/search?q=',r:'https://www.reddit.com/search/?q=',...Object.fromEntries(Object.entries(engines).map(([k,v])=>[k,v[1]]))}
-let state={tabs:[],active:0,space:'Home',spaces:['Home'],tints:{},icons:{},bookmarks:[],history:[],keys:{...defaults},layout:'vertical',sidebar:240,tabHeight:36,corner:10,tabRadius:9,uiSize:13,addressWidth:620,minutes:15,theme:'auto',engine:'ddg',downloads:[],zoom:{},smartscreen:true,passwords:true,archive:[],archiveDays:7,folded:{},hidden:{},agents:false,agentSites:[],mini:true,encrypt:true,full:true,paused:[],site:false,web:'webview',webSites:[],log:[],readerSize:19}
+let state={tabs:[],active:0,space:'Home',spaces:['Home'],tints:{},icons:{},bookmarks:[],history:[],keys:{...defaults},layout:'vertical',sidebar:240,tabHeight:36,corner:10,tabRadius:9,uiSize:13,addressWidth:620,minutes:15,theme:'auto',engine:'ddg',downloads:[],zoom:{},smartscreen:true,passwords:true,archive:[],archiveDays:7,folded:{},hidden:{},agents:false,agentSites:[],mini:true,encrypt:true,full:true,paused:[],site:false,log:[],readerSize:19}
 let next=0,panes=[],peek=null,privateMode=false,closed=[],living=new Map(),timer,toastTimer,reveal=false,full=false,profiles=[],about={},update={},sites=[],showSites=null,tasks=[],recording=null
 const tabById=id=>living.get(id)??state.tabs.find(t=>t.id===id)
 const active=()=>tabById(state.active)
@@ -455,10 +447,10 @@ function layout(){
  const visible=[],regions=[]
  const put=(t,x,y,w,h,r=state.corner)=>{
   if(!t?.url||t.crashed||t.insecure)return
-  if(!living.has(t.id)){living.set(t.id,t);t.zoom=1;t.servo=wantsServo(t);t.audio=t.muted=t.mini=false}
+  if(!living.has(t.id)){living.set(t.id,t);t.zoom=1;t.audio=t.muted=t.mini=false}
   t.viewWidth=w;t.viewHeight=h
   const at=visible.findIndex(v=>v.id===t.id);if(at>=0)visible.splice(at,1)
-  visible.push({id:t.id,container:t.container,url:t.url,rect:regions.length,servo:t.servo})
+  visible.push({id:t.id,container:t.container,url:t.url,rect:regions.length})
   regions.push([x,y,w,h,r])
  }
  const robot=state.tabs.find(t=>t.agent)
@@ -486,13 +478,13 @@ function layout(){
  if(!$('agent').hidden)$('agent').style.cssText=`left:${page.x+(page.w-$('agent').offsetWidth)/2}px;top:${page.y+10}px`
  for(const el of [!wide&&$('side'),panel,$('toast'),$('agent'),previewCard])
   if(el&&!el.hidden)regions.push([el.offsetLeft,el.offsetTop,el.offsetWidth,el.offsetHeight,12,true])
- // [tab, region index (or an inline automation rect), engine, URL?, container?].
+ // [tab, region index (or an inline automation rect), URL?, container?].
  // Resizing an existing pane only needs its rectangle, even on a long URL.
- const rows=visible.map(v=>[v.id,v.rect,+!!v.servo])
+ const rows=visible.map(v=>[v.id,v.rect])
  const geometry=JSON.stringify([rows,regions,devicePixelRatio])
  if(geometry===previousLayout?.geometry)return
  for(const [i,v] of visible.entries()){
-  if(!previousLayout?.rows.some(row=>row[0]===v.id&&row[2]===rows[i][2])){
+  if(!previousLayout?.rows.some(row=>row[0]===v.id)){
    rows[i].push(v.url,v.container)
   }
  }
@@ -606,7 +598,7 @@ function toolbar(){
  downloadButton()
  const marked=isBookmarked(url)
  $('star').classList.toggle('on',marked);$('star').title=marked?'Remove bookmark (Ctrl+D)':'Bookmark this page (Ctrl+D)'
- $('shield').title='Ad blocking: '+(t?.url&&state.paused.includes(host(t.url))?'off for this site':state.extension&&!t?.servo?'uBlock Origin extension':state.full?'full':'basic')
+ $('shield').title='Ad blocking: '+(t?.url&&state.paused.includes(host(t.url))?'off for this site':state.extension?'uBlock Origin extension':state.full?'full':'basic')
  pill.classList.toggle('on',!!url)
  if(document.activeElement!==address)address.value=pretty(url)
 }
@@ -862,50 +854,10 @@ function home(){
  if(privateMode)tip.textContent='History, bookmarks and tabs from this window are not saved.'
  else for(const [k,name] of [['!w','Wikipedia'],['!gh','GitHub'],['!yt','YouTube']])tip.append(node('kbd',k),' '+name+'\u2003')
 }
-const handoffs=new Map()
-let handoffToken=0
-function cancelHandoff(id){
- const job=handoffs.get(id)
- if(job){send('cancel-handoff',{id});job.finish(null)}
-}
-function drop(id,keepWeb=false){cancelHandoff(id);if(recording?.id===id)cancelRecording();previousLayout=null;send('drop',{id,keepWeb});delete living.get(id)?.sleepRequest;living.delete(id)}
-// Wait for the destination cookie store before the first request. The shell
-// only sees a completion token, including when an older helper times out.
-async function switchTab(t,retry=true){
- const {id,url,servo}=t
- cancelHandoff(id)
- if(living.get(id)!==t||!!servo===wantsServo(t))return false
- const ok=await new Promise(resolve=>{
-  const token=++handoffToken,timeout=setTimeout(()=>{send('cancel-handoff',{id});finish(false)},5000)
-  function finish(ok){clearTimeout(timeout);handoffs.delete(id);resolve(ok)}
-  handoffs.set(id,{token,finish})
-  send('handoff',{id,url,token})
- })
- if(ok===null||living.get(id)!==t||t.servo!==servo||!!servo===wantsServo(t))return false
- if(retry&&t.url!==url)return switchTab(t,false)
- if(!ok)toast('Could not carry sign-ins over to the other engine')
- drop(id,ok&&servo)
- return true
-}
-// Servo shows encrypted sites, except the ones that need WebView2.
-let servoHere=false
-const wantsServo=t=>servoHere&&state.web==='servo'&&!t.web&&/^https:|^http:\/\/(localhost|127\.0\.0\.1)[:\/]/i.test(t.url)&&!state.webSites.includes(host(t.url))
-async function useWeb(t,url=t.url,remember=true){
- if(remember){const h=host(url);if(h&&!state.webSites.includes(h))state.webSites.push(h)}
- else t.web=true
- if(url===t.url&&t.servo&&living.has(t.id)){
-  if(!await switchTab(t))return
- }else{drop(t.id);t.url=url}
- t.crashed=t.loading=false;save();render()
-}
-async function useServo(t){
- state.webSites=state.webSites.filter(h=>h!==host(t.url));t.web=false
- await switchTab(t);save();render()
-}
+function drop(id){if(recording?.id===id)cancelRecording();previousLayout=null;send('drop',{id});delete living.get(id)?.sleepRequest;living.delete(id)}
 function dismiss(){if(peek)drop(peek.id);peek=null;$('glance').hidden=true}
 function shut(){
  stopTool()
- endFind()
  panel.hidden=true;anchor=null;showSites=null
  // Library rows and their handlers can hold whole histories after dismissal.
  if(panel.childElementCount)panel.replaceChildren()
@@ -939,8 +891,7 @@ function closeTab(id){
 function removeTabs(gone){
  for(const t of gone){
   if(t.agent){t.agent='';send('agent-stop')}
-  // Keep a one-page WebView2 fallback for Undo, without persisting it across restarts.
-  if(t.url&&!privateMode){closed.unshift({...savedTab(t),web:t.web});if(closed.length>20)closed.pop()}
+  if(t.url&&!privateMode){closed.unshift(savedTab(t));if(closed.length>20)closed.pop()}
   releaseTab(t)
  }
  state.tabs=state.tabs.filter(t=>!gone.has(t))
@@ -958,9 +909,8 @@ function reopen(){const t=closed.shift();if(!t){toast('No closed tabs to reopen'
 function open(url){
  const t=active()
  if(t.settings){delete t.settings;delete t.title}
- t.url=url;t.web=false
- const live=living.has(t.id)&&!!t.servo===wantsServo(t)
- if(living.has(t.id)&&!live)drop(t.id)
+ t.url=url
+ const live=living.has(t.id)
  t.sleep=t.crashed=false;t.insecure=null;shut();address.blur();dismiss()
  if(live)send('open',{id:t.id,url})
  render();send('page',{id:t.id})
@@ -971,7 +921,6 @@ function focusAddress(){shut();layout();takeFocus();address.focus();address.sele
 function hide(){shut();render()}
 function show(kind,at,...items){
  stopTool()
- endFind()
  dismiss();panel.hidden=false;panel.dataset.kind=kind;anchor=at;showSites=null
  delete panel.dataset.suggest;delete panel.dataset.view
  panel.className=kind==='sheet'?'sheet':'scroll'
@@ -1412,8 +1361,6 @@ function finishSleep(t,result){
 }
 const nav=op=>{
  const t=active()
- if(t.servo&&op==='find')return servoFind(t)
- if(t.servo&&op==='tools')return servoTools(t)
  if(t.insecure&&/^(back|forward|reload)$/.test(op))t.insecure=null
  send(op,{id:t.id})
 }
@@ -1467,61 +1414,6 @@ function commandBar(){
 }
 const onPage=()=>{const t=active();if(t.url&&living.has(t.id)&&!t.crashed&&!t.insecure)return t;toast('Open a web page first')}
 const find=()=>{if(onPage())nav('find')},print=()=>{if(onPage())nav('print')}
-let finding,findRequest=0
-function endFind(){
- if(!finding)return
- clearTimeout(finding.timer)
- send('find',{id:finding.id,query:'',request:++findRequest})
- finding=null
-}
-function servoFind(t){
- const input=node('input','','field grow'),count=node('span','','dim'),box=node('div','')
- input.placeholder='Find in page';input.setAttribute('aria-label',input.placeholder)
- count.setAttribute('role','status')
- box.style.cssText='display:flex;align-items:center;gap:4px'
- const search=step=>{
-  clearTimeout(finding.timer)
-  send('find',{id:t.id,query:input.value,step,request:++findRequest})
- }
- const close=()=>{hide();send('page',{id:t.id})}
- input.oninput=()=>{clearTimeout(finding.timer);finding.timer=setTimeout(()=>search(0),80)}
- input.onkeydown=e=>{
-  if(e.key==='Enter'){e.preventDefault();search(e.shiftKey?-1:1)}
-  if(e.key==='Escape'){e.stopPropagation();close()}
- }
- box.append(input,count,iconBtn('back','Previous match',()=>search(-1)),iconBtn('forward','Next match',()=>search(1)),iconBtn('stop','Close find',close))
- show('ask',[innerWidth-436,56],box);panel.dataset.view='find'
- finding={id:t.id,count};input.focus()
-}
-function servoTools(t){
- const out=node('pre',''),input=node('input','','field grow'),bar=node('div','','seg')
- out.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;max-height:50vh;overflow:auto'
- input.placeholder='Evaluate a JavaScript expression in this page';input.setAttribute('aria-label',input.placeholder)
- const inspect=mode=>{
-  out.textContent='';send('tools',{id:t.id,mode,expression:mode==='run'?input.value:undefined})
- }
- input.onkeydown=e=>{if(e.key==='Enter')inspect('run')}
- bar.append(btn('Page HTML',()=>inspect('html')),btn('Console messages',()=>inspect('console')))
- sheet('Servo developer tools',bar,row(input,btn('Run',()=>inspect('run'),'soft')),out)
- panel.dataset.view='tools';inspect('html')
-}
-async function printServo(data){
- if($('printPage'))return
- const page=node('article','');page.id='printPage'
- // Treat the snapshot as untrusted data, even when it came from our script.
- try{
-  for(const [tag,text] of JSON.parse(data)){
-   if(typeof text!=='string')continue
-   if(tag==='img'&&/^data:image\/png;base64,/.test(text)){const image=new Image();image.src=text;page.append(image)}
-   else if(typeof tag==='string'&&/^(h[1-6]|p|pre|li|blockquote|figcaption|span|br|tr)$/.test(tag))page.append(node(tag==='tr'?'p':tag,text))
-  }
- }catch{return toast('Could not prepare this page for printing')}
- if(!page.childNodes.length)return toast('Nothing to print on this page')
- document.body.append(page)
- await Promise.allSettled([...page.querySelectorAll('img')].map(img=>img.decode()))
- window.addEventListener('afterprint',()=>page.remove(),{once:true})
- window.print()
-}
 const isDark=()=>privateMode||state.theme==='dark'||state.theme!=='light'&&matchMedia('(prefers-color-scheme:dark)').matches
 const reader=()=>{const t=onPage();if(t)send('reader',{id:t.id,size:state.readerSize,dark:isDark()})}
 // Recording a task: the steps stay on the native side until they are saved.
@@ -1766,33 +1658,12 @@ function saveTask(){
  send('agent-edit',draft)
 }
 function protect(on){state.extension=on;state.site||=on;save();send('consent',{enabled:on});restartPages()}
-async function chooseEngine(web){
- state.web=web
- // A prepared WebView2 tab can keep a whole second browser running. Keep
- // the extension warm, and leave all real pages (including fallbacks) alone.
- if(web==='servo'&&servoHere&&!state.extension)releasePrepared()
- for(const t of state.tabs)t.web=false
- save()
- const changed=state.tabs.filter(t=>!t.agent&&living.has(t.id)&&!!t.servo!==wantsServo(t))
- for(const id of handoffs.keys())cancelHandoff(id)
- if(changed.length)await Promise.all(changed.map(t=>switchTab(t)))
- if(state.web!==web)return
- render()
- if(web!=='servo')send('cool')
- // A quick switch back should not launch a renderer that will immediately
- // shut down and compete with the next one for the same profile.
- clearTimeout(engineTimer)
- if(web==='servo'&&servoHere&&!state.extension){
-  const t=active()
-  if(t&&!t.url)engineTimer=setTimeout(()=>{if(active()===t)prepareBlank(true)},75)
- }else prepareBlank(true)
-}
 function blockFully(on){state.full=on;sendPrefs();save();restartPages();refreshLists()}
 function pauseSite(t,off){
  const h=host(t.url);state.paused=state.paused.filter(s=>s!==h);if(off)state.paused.push(h)
  sendPaused();save();render();nav('reload')
 }
-const refreshLists=()=>{if(!privateMode&&state.updates!==false&&state.full&&(!state.extension||state.web==='servo'))send('lists')}
+const refreshLists=()=>{if(!privateMode&&state.updates!==false&&state.full&&!state.extension)send('lists')}
 // The native side closed every page. Drawing the layout opens them again.
 function restartPages(){
  previousLayout=null;living.clear()
@@ -1820,7 +1691,7 @@ function siteInfo(){
  const origin=originOf(t.url),h=node('h2',isFile(t.url)?'Local file':host(t.url)),out=node('div','')
  h.style.cssText='padding:10px 10px 2px;font-size:15px';out.style.padding='8px 10px 6px'
  const note=node('p',connection(t.url)+'.','dim');note.style.padding='0 10px'
- const fill=()=>{if(!isFile(t.url))out.replaceChildren(...(state.extension&&!t.servo?[]:[setting('Ad blocking','Switch it off if this site does not work.',choice([[false,'Off'],[true,'On']],!state.paused.includes(host(t.url)),on=>pauseSite(t,!on)))]),...[2,1,3,4,9,6,7].map(k=>setting(kinds[k],'',permission(k,origin))),...(state.hidden[host(t.url)]?[setting('Removed elements','',btn(`Show ${state.hidden[host(t.url)].length} again`,()=>{delete state.hidden[host(t.url)];sendHidden();save();fill()},'soft'))]:[]));layout()}
+ const fill=()=>{if(!isFile(t.url))out.replaceChildren(...(state.extension?[]:[setting('Ad blocking','Switch it off if this site does not work.',choice([[false,'Off'],[true,'On']],!state.paused.includes(host(t.url)),on=>pauseSite(t,!on)))]),...[2,1,3,4,9,6,7].map(k=>setting(kinds[k],'',permission(k,origin))),...(state.hidden[host(t.url)]?[setting('Removed elements','',btn(`Show ${state.hidden[host(t.url)].length} again`,()=>{delete state.hidden[host(t.url)];sendHidden();save();fill()},'soft'))]:[]));layout()}
  show('ask',below(pill),h,note,out);showSites=fill;fill();send('sites',{id:engage().id})
 }
 function allSites(){
@@ -1932,9 +1803,7 @@ function showSettings(){
  setting('Memory saver','Adaptive sleep and sites to keep awake.',toolButton('Configure',memorySettings)),
  setting('Browser tools','Processes, snapshots, blocking and site preferences.',toolButton('Open',browserTools)),
  setting('Search engine','',pick(Object.entries(engines).map(([k,v])=>[k,v[0]]),state.engine,v=>state.engine=v,'Search engine')),
- setting('Web engine',servoHere?'Switching reloads open pages and carries over compatible sign-in cookies within each container. Some sites may ask you to sign in again. Servo is experimental and has no process sandbox or saved password autofill. You can record in either engine. Task playback and agents use WebView2.':'WebView2 is in use. The Servo engine is not part of this copy of SearchIt.',...(servoHere?[choice([['webview','WebView2'],['servo','Servo']],state.web,chooseEngine)]:[])),
- ...(state.webSites.length?[setting('Sites that use WebView2',state.webSites.join(', '),btn('Clear',e=>{state.webSites=[];save();e.target.closest('.set').remove()},'soft'))]:[]),
- ...(privateMode?[]:[setting('Debug log','Keeps load times, video smoothness, memory use, errors and the names of the sites you open in a file on this PC, to find what needs fixing. Nothing is sent anywhere. Private windows are never recorded, and clearing your history deletes it.',btn('Show file',()=>send('debug-file'),'soft'),choice(onOff,state.debug!==false,prefs('debug')))]),
+ ...(privateMode?[]:[setting('Debug log','Keeps load times and the names of the sites you open in a file on this PC, to find what needs fixing. Nothing is sent anywhere. Private windows are never recorded, and clearing your history deletes it.',btn('Show file',()=>send('debug-file'),'soft'),choice(onOff,state.debug!==false,prefs('debug')))]),
  setting('Put unused tabs to sleep','Frees memory. Sleeping tabs return to your scroll and media position when possible. Tabs holding text you typed stay awake.',pick([[5,'After 5 minutes'],[15,'After 15 minutes'],[30,'After 30 minutes'],[60,'After 1 hour'],[1440,'After 1 day']],state.minutes,v=>state.minutes=+v,'Sleep after')),
  setting('Archive unused tabs','Moves sleeping tabs you have not opened for a while to Library → Archive. Pinned tabs stay.',pick([[0,'Never'],[7,'After 1 week'],[14,'After 2 weeks'],[30,'After 1 month']],state.archiveDays,v=>state.archiveDays=+v,'Archive after')),
  setting('Mini player','Keeps a playing video in a small window when you switch tabs.',choice(onOff,state.mini!==false,v=>{state.mini=v;save()})),
@@ -1943,10 +1812,10 @@ function showSettings(){
  node('h3','Privacy and security'),
  setting('Warn about dangerous sites and downloads','Microsoft SmartScreen checks addresses and files for phishing and malware. It sends some of them to Microsoft.',choice(onOff,state.smartscreen!==false,prefs('smartscreen'))),
  setting('Site permissions','Camera, microphone, location, notifications and sound, per site.',btn('Review',allSites,'soft')),
- ...(state.extension&&state.web!=='servo'?[]:[setting('Full ad blocking','Uses the same filter lists as uBlock Origin, also inside pages and videos, and refreshes them once a day. Off leaves basic blocking of ads and trackers. Switching reloads your tabs.',choice(onOff,state.full,blockFully))]),
+ ...(state.extension?[]:[setting('Full ad blocking','Uses the same filter lists as uBlock Origin, also inside pages and videos, and refreshes them once a day. Off leaves basic blocking of ads and trackers. Switching reloads your tabs.',choice(onOff,state.full,blockFully))]),
  setting('uBlock Origin extension','Blocks with the original extension instead, for its own dashboard and custom rules. Pages load slower. Switching reloads your tabs'+(state.site?'.':' and signs you out of sites.'),choice([[false,'Off'],[true,'On']],!!state.extension,protect)),
  ...(state.extension?[setting('uBlock Origin dashboard','Filter lists, rules and trusted sites for WebView2.',btn('Open',()=>{
-  if(active().settings||active().servo){fresh('about:blank');active().dashboard=true;return}
+  if(active().settings){fresh('about:blank');active().dashboard=true;return}
   if(!active().ubo){toast('Open a page first');return}hide();nav('ubo')
  },'soft'))]:[]),
  setting('Prefer encrypted connections','Tries the encrypted version of every site first, and asks before it opens a site that has none. Devices on your own network are left alone.',choice(onOff,state.encrypt!==false,prefs('encrypt'))),
@@ -1996,7 +1865,7 @@ function menu(){
  const v=node('div','','zoom');v.append(node('span','Video speed','grow'),iconBtn('min','Slower',()=>nextRate(-1)),btn(siteRate(active())+'×',()=>rate(1),'pace'),iconBtn('plus','Faster',()=>nextRate(1)));v.children[2].style.width='56px';v.children[2].title='Reset speed for this site';v.title='Speed is remembered for this site'
  list(at,['search','Command bar',actions.Command,k.Command],['gear','Browser tools',browserTools],'-',['plus','New tab',actions.New,k.New],['box','New container tab',newContainer],['mask','New private window',actions.Private,k.Private],['undo','Reopen closed tab',reopen,k.Reopen],['folder','Open file',actions.Open,k.Open],'-',url&&['copy','Copy clean link',()=>copyLink(url)],url&&['search','Find in page',find,'F'],url&&['print','Print',print,'P'],url&&['reader','Reader mode',reader],url&&'-',url&&z,url&&v,url&&'-',
  ['split',shown().length>1?'Close split view':'Split view',split,k.Split],shown().length>1&&base().length<4&&['plus','Add a page to the split',splitMenu],['peek','Preview a page',actions.Glance,k.Glance],['pip','Picture in picture',()=>{if(living.has(state.active))nav('pip')}],url&&['zap','Remove an element',zap],['side',state.layout==='compact'?'Show sidebar':'Hide sidebar',actions.Compact,k.Compact],'-',
- ['star','Bookmarks',()=>library('bookmarks')],['clock','History',actions.History,k.History],['save','Downloads',actions.Downloads,k.Downloads],['robot','Tasks',showTasks],'-',url&&servoHere&&state.web==='servo'&&!active().agent&&['move',active().servo?'Open this site with WebView2':'Open this site with Servo',()=>{const t=active();if(t.servo)useWeb(t);else useServo(t)}],url&&['code','Developer tools',()=>nav('tools')],['gear','Settings',settings])
+ ['star','Bookmarks',()=>library('bookmarks')],['clock','History',actions.History,k.History],['save','Downloads',actions.Downloads,k.Downloads],['robot','Tasks',showTasks],'-',url&&['code','Developer tools',()=>nav('tools')],['gear','Settings',settings])
 }
 const sendPrefs=()=>send('prefs',{smartscreen:state.smartscreen,passwords:state.passwords,encrypt:state.encrypt,full:state.full,debug:state.debug})
 const sendPaused=()=>send('pause',{sites:state.paused})
@@ -2062,8 +1931,7 @@ address.onfocus=()=>{
 }
 address.onblur=()=>toolbar()
 const searchText=new WeakMap()
-let warmId, warming, warmTimer, engineTimer, expireTimer, suggestions=[], selected=-1
-let warmContainer,lastWarm=-Infinity
+let warmId, warming, warmTimer, expireTimer, suggestions=[], selected=-1
 function releasePrepared(){
  clearTimeout(warmTimer);clearTimeout(expireTimer)
  if(warmId&&!living.has(warmId))send('discard',{id:warmId})
@@ -2077,15 +1945,6 @@ function expirePrepared(id,delay=8000){
 function prepareBlank(now=false){
  const t=active()
  if(!t||t.url||t.settings||(!now&&!address.value.trim()))return
- if(state.web==='servo'&&servoHere){
-  // The standby view lives for eight seconds. Don't send an IPC round trip
-  // through both processes for each character of the address.
-  const at=performance.now()
-  if(now||t.container!==warmContainer||at-lastWarm>=3000){
-   send('warm',{container:t.container});lastWarm=at;warmContainer=t.container
-  }
-  if(!state.extension)return
- }
  if(warmId===t.id){expirePrepared(t.id);return}
  if(warming===t.id)return
  warming=t.id
@@ -2199,15 +2058,15 @@ function visited(t){
 }
 // Invalidate the whole failed set before rendering. Otherwise layout can
 // reopen a sibling pane while we are still handling the same process exit.
-function failedPages(ids,servo){
+function failedPages(ids){
  let changed=false,focused=null
  for(const id of ids){
-  if(!servo&&warmId===id){clearTimeout(expireTimer);warmId=null}
+  if(warmId===id){clearTimeout(expireTimer);warmId=null}
   const t=living.get(id)
-  if(!t||!!t.servo!==servo)continue
+  if(!t)continue
   if(t===active())focused=t
   if(t===peek)peek=null
-  cancelHandoff(id);delete t.sleepRequest
+  delete t.sleepRequest
   living.delete(id)
   t.crashed=true;t.loading=t.mini=t.audio=t.muted=false
   changed=true
@@ -2216,11 +2075,8 @@ function failedPages(ids,servo){
  if(recording&&ids.includes(recording.id)&&!living.has(recording.id))cancelRecording()
  if(focused&&full){full=false;send('fullscreen',{on:false})}
  previousLayout=null;render()
- if(focused&&servo)toast('Servo stopped working','Open in WebView2',()=>{
-  if(focused===active()&&focused.crashed)useWeb(focused,focused.url,false)
- })
 }
-window.receive=([type,i,value,flag,extra,site,servo])=>{
+window.receive=([type,i,value,flag,extra,site])=>{
  if(type==='resync-session'){
   sessionSeq=0;sessionFields.clear()
   // Retry a transient write failure even for the first snapshot, but stop
@@ -2237,17 +2093,11 @@ window.receive=([type,i,value,flag,extra,site,servo])=>{
   if(!panel.hidden&&panel.dataset.view==='snapshots')snapshots()
   return
  }
- if(type==='block-stats'){if(i===statsToken)statsView?.(value,flag);return}
+ if(type==='block-stats'){if(i===statsToken)statsView?.(value);return}
  if(type==='wallpaper'){wallpaper=i;lastHome='';if(!active()?.url)home();return}
- if(type==='web-exited'||type==='servo-exited'){failedPages(i,type==='servo-exited');return}
- if(type==='handoff'){
-  const job=handoffs.get(i)
-  if(job&&job.token===value)job.finish(flag)
-  return
- }
+ if(type==='web-exited'){failedPages(i);return}
  if(type==='init'){
  sessionSeq=0;sessionFields.clear()
- servoHere=servo
  if(i)state={...state,...i,keys:{...defaults,...i.keys}}
  state.splits=Object.assign(Object.create(null),state.splits)
  state.speeds=Object.assign(Object.create(null),state.speeds)
@@ -2257,11 +2107,6 @@ window.receive=([type,i,value,flag,extra,site,servo])=>{
  if(!value)send('wallpaper')
  pruneSplits()
  setSpace(state.space)
- // Older versions automatically pinned sign-in pages and failed videos to WebView2.
- if(!state.servoLogin){
-  state.webSites=state.webSites.filter(h=>!/(^accounts\.google\.com|(?:^|\.)youtube\.com)\.?$/i.test(h))
-  state.servoLogin=true
- }
  // Profiles from before the built-in lists had only the extension.
  const moved=i?.extension&&i.full===undefined&&!flag
  state.extension=flag;state.site=site
@@ -2331,38 +2176,6 @@ window.receive=([type,i,value,flag,extra,site,servo])=>{
    if(!t.insecure)return
    t.loading=false
    if(t===peek)$('keep').onclick();else render()
-   return
-  }
-  if(value.switch){useWeb(t,value.switch,false);return}
-  if(value.broken){
-   // Older helpers report a password field as a failure. Never reload a sign-in.
-   if(value.broken==='sign-in')return
-   const url=t.url
-   if(value.broken==='crash'){
-    if(t.servo){send('drop',{id:i});failedPages([i],true)}
-    return
-   }
-   const why={video:'Playback stopped in Servo',blank:'This page looks blank in Servo'}[value.broken]
-   if(t===active()||t===peek)toast(why||'This page may need WebView2','Open in WebView2',()=>{
-    if(t.url!==url||!(t===active()||t===peek))return
-    t.goOn=value.at>0&&{url,at:value.at}
-    useWeb(t,url,false)
-   })
-   return
-  }
-  if(value.file){fresh();const n=active();n.web=true;n.url=value.file;render();return}
-  if(value.needs){toast(value.needs+' needs WebView2','Switch',()=>useWeb(t));return}
-  if('prompt' in value){
-   const answer=t===active()?window.prompt(host(t.url)+' says\n'+value.prompt,value.default):null
-   send('prompt',{id:i,answer});return
-  }
-  if(value.toolError){toast(value.toolError);return}
-  if('found' in value){if(finding?.id===i&&value.request===findRequest){finding.count.textContent=value.found;layout()}return}
-  if('printPage' in value){if(t===active())printServo(value.printPage);return}
-  if('inspection' in value){
-   if(t===active()&&!panel.hidden&&panel.dataset.view==='tools'){
-    const out=panel.querySelector('pre');out.textContent=value.inspection||'No output';out.scrollTop=0;layout()
-   }
    return
   }
   if('reader' in value){
@@ -2455,8 +2268,6 @@ window.receive=([type,i,value,flag,extra,site,servo])=>{
    if(url===value)send('resume',{id:t.id,url,x,y,at,index,video,duration})
    delete t.resume
   }
-  // A video that got stuck in Servo goes on from the same place.
-  if(t.goOn&&!t.servo){if(t.goOn.url===value)send('seek',{id:t.id,at:t.goOn.at});t.goOn=null}
  }
  }
  render()

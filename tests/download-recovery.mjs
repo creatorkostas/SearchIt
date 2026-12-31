@@ -35,7 +35,7 @@ async function download(route,container){
  return `state.downloads.find(d=>d.id===${id})`
 }
 try{
- await js("state.updates=false;chooseEngine('webview')")
+ await js("state.updates=false")
  const kept=await download('/complete','other')
  await delay(350)
  pending.get('/complete').res.write(Buffer.alloc(100000))

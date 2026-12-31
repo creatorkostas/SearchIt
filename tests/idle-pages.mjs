@@ -15,14 +15,11 @@ const app=await start(process.argv[2]||'target/debug/searchit.exe','idle-pages-'
 const {js}=app.shell
 async function until(expr){
  for(let i=0;i<400;i++){if(await js(expr))return;await delay(100)}
- assert.fail(expr+' '+JSON.stringify(await js('({tab:active(),web:state.web,servoHere})')))
+ assert.fail(expr+' '+JSON.stringify(await js('({tab:active()})')))
 }
 try{
- for(const engine of ['webview','servo']){
-  await js("chooseEngine('"+engine+"')")
-  if(engine==='servo')await delay(1200)
-  await js("fresh('"+origin+"/"+engine+"')")
-  await until("active().title==='/"+engine+"'&&!active().loading&&!!active().servo==="+(engine==='servo'))
+  await js("fresh('"+origin+"/webview')")
+  await until("active().title==='/webview'&&!active().loading")
   const id=await js('active().id')
   await js('fresh()')
   const page='tabById('+id+')'
@@ -35,6 +32,5 @@ try{
   await js(`select(${id})`)
   await until(`living.has(${id})&&!active().sleep&&!active().loading&&!active().crashed`)
   await js('closeTab(active().id)')
- }
- console.log('Audio protection, stale idle replies, sleep and wake passed on both engines')
+ console.log('Audio protection, stale idle replies, sleep and wake passed')
 }finally{await app.stop();server.close()}

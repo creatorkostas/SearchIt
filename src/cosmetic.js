@@ -1,8 +1,8 @@
 // Runs before any script of the page: applies what the filter lists say about this site.
-((host=window.chrome?.webview?.hostObjects,onSelectors,found)=>{
+((host=window.chrome?.webview?.hostObjects)=>{
  if(!host||!/^https?:$/.test(location.protocol))return
- // Servo already supplies the parsed rules. WebView2 reads the host object's JSON.
- if(found===undefined)try{found=JSON.parse(host.sync.searchit.rules(location.href))}catch{}
+ let found
+ try{found=JSON.parse(host.sync.searchit.rules(location.href))}catch{}
  if(!found)return
  const {css,rules,calls,generic}=found
  if(calls.length)(()=>{
@@ -21,7 +21,6 @@
   hidden.add(s)
   add(s+'{display:none!important}')
  })
- onSelectors?.(hideSelectors)
  const pattern=s=>{const m=/^\/(.+)\/([a-z]*)$/s.exec(s);return m?new RegExp(m[1],m[2]):new RegExp(s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'))}
  const styled=pseudo=>arg=>{
   const i=arg.indexOf(':'),name=arg.slice(0,i).trim(),value=arg.slice(i+1).trim(),re=/^\/.+\/[a-z]*$/.test(value)?pattern(value):null
@@ -73,8 +72,7 @@
    host.searchit.hide(location.href,JSON.stringify(found)).then(s=>hideSelectors(JSON.parse(s))).catch(()=>{})
    found=[[],[]];size=0
   }
-  // The Servo bridge accepts 128 KiB per message. Allow for JSON escaping
-  // and UTF-8 so one large document can't silently lose its entire batch.
+  // Bound each batch, allowing for JSON escaping and UTF-8.
   const collect=(kind,value)=>{
    const cost=6*value.length+3
    if(size+cost>128*1024-8)send()

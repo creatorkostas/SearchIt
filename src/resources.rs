@@ -137,16 +137,6 @@ pub fn sample(app: &crate::Browser) -> Value {
             tabs: Vec::new(),
         },
     );
-    for (pid, container, tabs) in app.servo.processes() {
-        processes.insert(
-            pid,
-            Process {
-                kind: "servo",
-                container: Some(container.to_owned()),
-                tabs,
-            },
-        );
-    }
     let mut groups = BTreeMap::new();
     for tab in app.tabs.values().chain(app.parked.iter()) {
         environment(

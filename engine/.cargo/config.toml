@@ -1,9 +1,0 @@
-# Cargo reads neither of these from the servo folder.
-[env]
-RUSTC_BOOTSTRAP = "crown,script,script_webcrypto,script_webgpu,script_bindings,style_tests,mozjs,mozjs_sys"
-SERVO_STYLE_THREAD_STACK_SIZE_KB = "8192"
-
-[build]
-# SSE4.2 and POPCNT, which every PC with Windows 10 or 11 that we support has.
-rustflags = ["-Ctarget-cpu=x86-64-v2"]
-target-dir = "../target/servo"

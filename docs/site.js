@@ -100,11 +100,10 @@ const browserTools = [
 const faq = [
   ['How efficient is SearchIt for AI agents?', 'An agent can batch up to 20 steps in one MCP call. After a click or edit, SearchIt reports what changed, with a default limit of 95 tokens for the change summary. In our local test, SearchIt completed all 10 sample tasks in 31 calls, including opening each page.'],
   ['What do I need to run SearchIt?', 'The Windows x64 downloads require the Microsoft Edge WebView2 Runtime. WebView2 is the default browser engine.'],
-  ['How do I try Servo?', 'Both downloads include Servo. Choose Settings → Search and tabs → Web engine to switch. Servo is experimental and has no process sandbox on Windows. Use it only with sites you trust. <a href="https://github.com/creatorkostas/SearchIt#servo-the-second-engine">Read the engine notes</a>.'],
   ['Can I bring my bookmarks with me?', 'Yes. Import bookmarks and history from Chrome, Edge, Firefox, Zen or Helium. You can also import or export bookmarks as an HTML file.'],
   ['Can agents access my signed-in tabs?', 'The standard MCP connection starts in a separate private session. If you enable an agent in your own window, it gets one marked tab with your sign-ins. SearchIt asks before it visits each new site. You can pause or stop it.'],
   ['Does SearchIt collect telemetry?', 'No. The optional debug log stays on your PC. You can switch it off in settings.'],
-  ['How do I install SearchIt?', 'Run SearchIt-Setup.exe to install for your Windows account without administrator rights. For a portable copy, extract the entire ZIP into a writable folder and run searchit.exe. Keep the extracted files together so Servo and ad blocking work.'],
+  ['How do I install SearchIt?', 'Run SearchIt-Setup.exe to install for your Windows account without administrator rights. For a portable copy, extract the entire ZIP into a writable folder and run searchit.exe. Keep the extracted files together so ad blocking works.'],
 ];
 function questions(rows, expand = false) {
   return rows.map(([title, answer], i) => `<details ${expand && i === 0 ? 'open' : ''}>
@@ -145,7 +144,7 @@ find('#guide').innerHTML = `
   <section class="section wrap" id="setup">
     <div><h2>Download for <em>Windows.</em></h2>
       <p>Use the <a href="https://github.com/creatorkostas/SearchIt/releases/latest/download/SearchIt-Setup.exe">Windows x64 installer</a> to add SearchIt to your Start menu, or get the <a href="https://github.com/creatorkostas/SearchIt/releases/latest/download/SearchIt-Windows-x64.zip">portable ZIP</a> to run it without installing.</p>
-      <p>Both downloads use WebView2 by default and include the experimental Servo engine. Windows may show a warning because the files are unsigned.</p>
+      <p>Both downloads use WebView2. Windows may show a warning because the files are unsigned.</p>
       <p><a href="https://github.com/creatorkostas/SearchIt/releases/latest">Release notes</a> · <a href="https://github.com/creatorkostas/SearchIt/releases/latest/download/SHA256SUMS.txt">SHA-256 checksums</a></p>
       <a class="text-link" href="#package" id="packageHelp">See installation steps ${icon('down')}</a>
     </div>
@@ -153,7 +152,6 @@ find('#guide').innerHTML = `
       <h3>Build from source</h3>
       <p>Install Git, Rust stable for MSVC, Visual Studio C++ Build Tools, Node.js and the WebView2 Runtime. In PowerShell, run these commands from the folder where you want to keep SearchIt.</p>
       ${codePanel('build', 'build')}
-      <p>These commands build the WebView2 version. To include Servo, follow the <a href="https://github.com/creatorkostas/SearchIt#servo-the-second-engine">Servo build instructions</a>.</p>
       <a class="text-link" href="https://github.com/creatorkostas/SearchIt">View SearchIt on GitHub ${icon('right')}</a>
     </div>
   </section>

@@ -31,8 +31,6 @@ Name: desktopicon; Description: "Create a desktop shortcut"
 Source: "{#Files}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 
 [InstallDelete]
-; Older releases used a standalone Servo executable.
-Type: files; Name: "{app}\searchit-servo.exe"
 ; Files a newer uBlock Origin no longer has.
 Type: filesandordirs; Name: "{app}\uBlock0.chromium"
 

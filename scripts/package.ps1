@@ -31,29 +31,12 @@ if (Test-Path $basic) { $files += $basic }
 $stage = Join-Path $output ('stage-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $stage | Out-Null
 Copy-Item -LiteralPath $files -Destination $stage -Recurse
-$engine = @()
-if (Test-Path -LiteralPath (Join-Path $release 'searchit_servo.dll')) {
-    $engine = 'searchit_servo.dll','libEGL.dll','libGLESv2.dll'
-    foreach ($name in $engine) {
-        Copy-Item -LiteralPath (Join-Path $release $name) -Destination $stage
-    }
-    $notices = @{
-        'Servo-LICENSE.txt' = 'servo\LICENSE'
-        'Servo-WHATWG.txt' = 'servo\LICENSE_WHATWG_SPECS'
-        'mozangle-LICENSE.txt' = 'servo\third_party\mozangle\LICENSE'
-        'ANGLE-LICENSE.txt' = 'servo\third_party\mozangle\gfx\angle\checkout\LICENSE'
-    }
-    foreach ($name in $notices.Keys) {
-        Copy-Item -LiteralPath (Join-Path $root $notices[$name]) -Destination (Join-Path $stage $name)
-        $engine += $name
-    }
-}
 $temp = "$stage.zip"
 [IO.Compression.ZipFile]::CreateFromDirectory($stage, $temp)
 Move-Item -LiteralPath $temp -Destination $archive -Force
 $zip = [System.IO.Compression.ZipFile]::OpenRead($archive)
 try {
-    foreach ($entry in 'searchit.exe','SearchIt Fast.cmd','SearchIt Light Pages.cmd','uBlock0.chromium/manifest.json','uBlock0.chromium/LICENSE.txt','uBlock0.chromium/assets/thirdparties/easylist/easylist.txt','README.md' + $blocker + $engine) {
+    foreach ($entry in 'searchit.exe','SearchIt Fast.cmd','SearchIt Light Pages.cmd','uBlock0.chromium/manifest.json','uBlock0.chromium/LICENSE.txt','uBlock0.chromium/assets/thirdparties/easylist/easylist.txt','README.md' + $blocker) {
         if (!$zip.GetEntry($entry)) { throw "Missing $entry" }
     }
     Get-Item $archive | Select-Object FullName,Length

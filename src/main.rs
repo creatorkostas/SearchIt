@@ -16,9 +16,7 @@ mod passwords;
 mod record;
 mod removed;
 mod secure;
-mod servo;
 mod session_store;
-mod sessions;
 mod tasks;
 mod unlock;
 mod update;
@@ -158,8 +156,6 @@ struct Browser {
     /// Closed tabs that stay until their downloads finish.
     parked: Vec<Tab>,
     recording: Option<record::Recording>,
-    servo: servo::Servo,
-    handoffs: sessions::Handoffs,
     /// Whether every filter list blocks, or only the basic ones.
     full: bool,
     /// The page folder being opened ahead of time, until the first real page takes over.
@@ -185,7 +181,7 @@ impl Browser {
         result
     }
     fn emit(&self, v: Value) {
-        debug::see(&v, v[1].as_u64().is_some_and(|id| self.servo.has(id)));
+        debug::see(&v);
         if let Some(b) = &self.bar {
             let _ = b.evaluate_script(&format!("window.receive?.({v})"));
         }
@@ -471,9 +467,7 @@ impl Browser {
         self.emit(json!(["record", {"steps":steps,"secret":secret,"missed":missed}]));
     }
     fn stop_recording(&mut self) {
-        if let Some(recording) = self.recording.take() {
-            self.servo.tell(recording.tab, json!({"op":"record","on":false}));
-        }
+        self.recording = None;
     }
     /// Copies a saved password once Windows confirmed the user. The interface never sees it.
     fn copy_password(&self, a: &Value, sure: bool) -> Result<(), String> {
@@ -521,129 +515,6 @@ impl Browser {
         }
         Ok(())
     }
-    /// The folder and options of the Servo program of a container.
-    fn servo_start(&self, container: &str) -> (PathBuf, &'static [&'static str]) {
-        let flags: &[&str] = match (self.private, self.full) {
-            (false, true) => &[],
-            (false, false) => &["--basic"],
-            (true, true) => &["--private"],
-            (true, false) => &["--private", "--basic"],
-        };
-        (self.root.join(format!("servo-{container}")), flags)
-    }
-    fn place_servo(&mut self, id: u64, r: &Value, rect: [f64; 4]) -> Result<(), String> {
-        let scale = self.window.scale_factor();
-        let place = rect.map(|n| (n * scale).round() as i32);
-        if self.servo.reposition(id, place) {
-            return Ok(());
-        }
-        let url = r[3]
-            .as_str()
-            .filter(|s| web_url(s))
-            .ok_or("Invalid URL")?;
-        let name = r[4].as_str().unwrap_or("default");
-        let name = Some(name)
-            .filter(|s| safe_name(s))
-            .ok_or("Invalid container")?;
-        let (folder, flags) = self.servo_start(name);
-        self.emit(json!(["page", id, {"loading":true}]));
-        self.servo
-            .place(id, url, name, place, (&folder, flags), &self.proxy)
-    }
-    /// Handles what the interface asks of a page Servo shows. Returns whether that was all.
-    fn ui_servo(&mut self, id: u64, op: &str, a: &Value) -> Result<bool, String> {
-        match op {
-            "open" if !web_url(a["url"].as_str().unwrap_or("")) => {}
-            "open" | "back" | "forward" | "reload" | "stop" | "zoom" | "sleep" | "resume"
-            | "find" | "print" | "reader" | "zap" | "rate" | "pip" | "mini" | "tools" | "mute" | "prompt"
-            | "thumbnail" | "tab-search" => {
-                self.servo.tell(id, a.clone());
-                match op {
-                    "open" => self.recorded(id, json!({"action":"open","url":a["url"]})),
-                    "back" | "forward" | "reload" => self.recorded(id, json!({"action":op})),
-                    _ => {}
-                }
-            }
-            "page" => self.servo.tell(id, json!({"op":"focus"})),
-            // These settings and data belong to WebView2, so a hidden page of it has to help.
-            "clear" | "sites" | "permit" => {
-                if !self.tabs.contains_key(&id) {
-                    let name = self.servo.container(id).unwrap_or("default").to_owned();
-                    self.create(id, &name, "")?;
-                    if let Some(t) = self.tabs.get_mut(&id) {
-                        t.prepared = true;
-                    }
-                }
-                return Ok(false);
-            }
-            _ => return Ok(false),
-        }
-        Ok(true)
-    }
-    /// Passes on what a Servo program reports.
-    fn served(&mut self, run: u64, container: &str, mut v: Value) {
-        if !self.servo.current(run, container) {
-            return;
-        }
-        // Consume even late replies here. Never forward cookies to the shell or log.
-        if v.get("handoff").is_some() {
-            self.session_reply(container, v);
-            return;
-        }
-        if !v["log"].is_null() {
-            let mut entry = v["log"].take();
-            for kind in ["speed", "video"] {
-                if entry[kind].is_object() {
-                    entry[kind]["process"] = self.servo.used(container);
-                }
-            }
-            debug::servo(v["id"].as_u64().unwrap_or(0), entry);
-            return;
-        }
-        if v["gone"] == true {
-            debug::write(json!({"servo_ended":v["code"]}));
-            let lost = self.servo.gone(container);
-            if !lost.is_empty() {
-                self.emit(json!(["servo-exited", lost]));
-            }
-            return;
-        }
-        if v["blockStats"].is_object() {
-            self.emit(json!(["block-stats",v["token"],v["blockStats"],container]));
-            return;
-        }
-        let id = v["id"].as_u64().unwrap_or(0);
-        if self.servo.container(id) != Some(container) {
-            return;
-        }
-        if let Some(o) = v.as_object_mut() {
-            o.remove("id");
-        }
-        if let Some(step) = v.get_mut("recordStep") {
-            self.recorded(id, step.take());
-        } else if !v["key"].is_null() {
-            self.emit(json!(["key", v["key"]]));
-        } else if !v["title"].is_null() {
-            self.emit(json!(["title", id, v["title"]]));
-        } else if !v["popup"].is_null() {
-            let url = v["popup"].as_str().unwrap_or("");
-            if web_url(url) && !block::popup(url, v["opener"].as_str().unwrap_or("")) {
-                if self.recording.as_ref().is_some_and(|r| r.tab == id) {
-                    self.servo.tell(id, json!({"op":"open","url":url}));
-                    self.recorded(id, json!({"action":"open","url":url}));
-                } else {
-                    self.emit(json!(["popup", id, url, v["background"] == true]));
-                }
-            }
-        } else if !v["idle"].is_null() {
-            self.emit(json!(["idle", id, v["idle"]]));
-        } else if !v["loaded"].is_null() {
-            self.emit(json!(["page", id, {"loading":false}]));
-            self.emit(json!(["loaded", id, v["loaded"]]));
-        } else {
-            self.emit(json!(["page", id, v]));
-        }
-    }
     fn save_local(&self, file: &str, state: &str) -> Result<(), String> {
         let path = self.root.join(file);
         let temp = path.with_extension("tmp");
@@ -666,28 +537,17 @@ impl Browser {
         if op.starts_with("agent") {
             return desk.ui(self, &a);
         }
-        // A pending preview timer can fire after minimize. Both engines need
+        // A pending preview timer can fire after minimize. WebView2 needs
         // a visible frame to finish a capture, so release the request now.
         if self.minimized && op == "thumbnail" {
             self.emit(json!(["page", id, {"thumbnail":null,"token":a["token"]}]));
             return Ok(());
         }
-        if self.servo.has(id) && self.ui_servo(id, op, &a)? {
-            return Ok(());
-        }
         if op == "clear" {
             if a["history"] == true {
                 block_stats::report(true);
-                self.servo.broadcast(json!({"op":"block-stats","reset":true}));
                 debug::erase(&self.root);
             }
-            let name = a["container"].as_str().filter(|s| safe_name(s));
-            let name = name.ok_or("Invalid container")?;
-            if a["cookies"] == true {
-                self.handoffs.clear(name);
-            }
-            let (folder, flags) = self.servo_start(name);
-            self.servo.erase(name, &a, &folder, flags, &self.proxy)?;
         }
         match op {
             "resources" => self.emit(json!(["resources", resources::sample(self)])),
@@ -723,10 +583,7 @@ impl Browser {
             "memory" => self.emit(json!(["memory", resources::memory()])),
             "block-stats" => {
                 self.emit(json!(["block-stats",a["token"],block_stats::report(a["reset"] == true)]));
-                self.servo.broadcast(a.clone());
             }
-            "handoff" => self.start_handoff(id, &a),
-            "cancel-handoff" => self.handoffs.cancel(id),
             "ready" => {
                 let saved = if self.private {
                     None
@@ -743,7 +600,7 @@ impl Browser {
                     }
                     state.flatten()
                 };
-                self.emit(json!(["init", saved, self.private, self.ubo, start_page(), self.site, servo::installed()]));
+                self.emit(json!(["init", saved, self.private, self.ubo, start_page(), self.site]));
                 self.window
                     .set_visible(!std::env::args().any(|a| a == "--test-ui"));
             }
@@ -756,7 +613,6 @@ impl Browser {
                 }
             }
             "hidden" => {
-                self.servo.tell_all("hidden", a.clone());
                 native::set_hidden(a["sites"].clone());
                 for t in self.tabs.values() {
                     let _ = native::hide_removed(&wry::WebViewExtWindows::webview(&*t.view));
@@ -764,7 +620,6 @@ impl Browser {
             }
             // Sites the user switched blocking off for.
             "pause" => {
-                self.servo.tell_all("pause", a.clone());
                 block::pause(
                 a["sites"]
                     .as_array()
@@ -787,12 +642,6 @@ impl Browser {
             "record" => {
                 self.stop_recording();
                 if a["on"] == true {
-                    if self.servo.has(id) {
-                        let url = a["url"].as_str().filter(|s| web_url(s)).ok_or("Open a web page first")?;
-                        self.recording = Some(record::Recording::servo(id, url));
-                        self.servo.tell(id, json!({"op":"record","on":true}));
-                        return Ok(());
-                    }
                     let t = self.tabs.get(&id).ok_or("Open a web page first")?;
                     let view = t.view.clone();
                     self.recording =
@@ -811,7 +660,6 @@ impl Browser {
                 self.emit(json!(["recorded", a["name"]]));
             }
             "keys" => {
-                self.servo.tell_all("keys", a.clone());
                 *shortcuts().borrow_mut() = a["keys"]
                     .as_array()
                     .into_iter()
@@ -832,8 +680,6 @@ impl Browser {
             }
             "theme" => {
                 self.dark = a["dark"].as_bool();
-                let dark = self.dark.unwrap_or(self.window.theme() == tao::window::Theme::Dark);
-                self.servo.tell_all("dark", json!({"op":"dark","dark":dark}));
                 for t in self.tabs.values() {
                     native::color_scheme(&t.view, self.dark);
                 }
@@ -851,13 +697,11 @@ impl Browser {
                 self.passwords = a["passwords"] != false;
                 let keep = a["debug"] != false && !self.private;
                 debug::set(keep, &self.root);
-                self.servo.tell_all("debug", json!({"op":"debug","on":keep}));
                 secure::set(a["encrypt"] != false);
                 // Pages get their filters when they are made.
                 self.full = a["full"] != false;
                 if block::set_full(self.full) {
                     self.tabs.clear();
-                    self.servo.clear();
                 }
                 for t in self.tabs.values() {
                     native::protect(&t.view, self.smartscreen, self.passwords && !self.private)
@@ -963,25 +807,6 @@ impl Browser {
                     }
                 }
             }
-            "warm" => {
-                let name = a["container"].as_str().filter(|s| safe_name(s));
-                let name = name.ok_or("Invalid container")?;
-                let (folder, flags) = self.servo_start(name);
-                self.servo
-                    .warm(name, self.window.hwnd(), &folder, flags, &self.proxy)?;
-                // The engine can change before the initial WebView2 controller
-                // finishes opening. Cancel that speculative work as well.
-                if !self.ubo && let Some((_, warm)) = self.warm.take() {
-                    warm.borrow_mut().close();
-                }
-                if self.tabs.is_empty() && !self.ubo {
-                    // Servo has its own lists. Release the speculative WebView2
-                    // copy, including a load still in progress at engine switch.
-                    block::reload();
-                }
-            }
-            // Nobody uses Servo any more, so its programs end.
-            "cool" => self.servo.clear(),
             "discard" => {
                 if self.tabs.get(&id).is_some_and(|t| t.prepared) {
                     self.tabs.remove(&id);
@@ -989,7 +814,6 @@ impl Browser {
             }
             "layout" => {
                 let visible = a["visible"].as_array().ok_or("Missing layout")?;
-                self.servo.hide();
                 for (i, t) in &mut self.tabs {
                     if t.geometry.is_some() && !visible.iter().any(|r| r[0] == *i) {
                         t.geometry = None;
@@ -1004,18 +828,11 @@ impl Browser {
                         None => &r[1],
                     };
                     let rect = [0usize, 1, 2, 3].map(|j| bounds_row[j].as_f64().unwrap_or_default());
-                    if r[2] == 1 {
-                        if self.tabs.get(&i).is_some_and(|t| t.prepared) && !self.handoffs.pending(i) {
-                            self.tabs.remove(&i);
-                        }
-                        self.place_servo(i, r, rect)?;
-                        continue;
-                    }
                     if !self.tabs.contains_key(&i) {
-                        let url = r[3].as_str().unwrap_or("");
+                        let url = r[2].as_str().unwrap_or("");
                         self.create_at(
                             i,
-                            r[4].as_str().unwrap_or("default"),
+                            r[3].as_str().unwrap_or("default"),
                             if page_url(url) { url } else { "" },
                             bounds(rect[0], rect[1], rect[2], rect[3]),
                         )?;
@@ -1027,7 +844,7 @@ impl Browser {
                             .map_err(|e| e.to_string())?;
                     }
                     if t.prepared {
-                        let url = r[3]
+                        let url = r[2]
                             .as_str()
                             .filter(|s| page_url(s))
                             .ok_or("Invalid URL")?;
@@ -1047,19 +864,9 @@ impl Browser {
                     native::raise(b);
                     native::shape(b, self.window.scale_factor(), &a);
                 }
-                self.servo.arrange(self.window.hwnd());
-                if self.tabs.is_empty() && !self.ubo && !visible.is_empty() {
-                    // No content WebView2 controller needs the desktop lists.
-                    // A fallback starts loading them again in create().
-                    block::reload();
-                }
             }
             "drop" => {
-                self.handoffs.cancel(id);
-                let keep = a["keepWeb"] == true && self.servo.has(id)
-                    && self.tabs.get(&id).is_some_and(|t| t.prepared);
-                self.servo.close(id);
-                if !keep && let Some(t) = self.tabs.remove(&id)
+                if let Some(t) = self.tabs.remove(&id)
                     && native::downloading(Some(id))
                 {
                     let _ = t.view.set_visible(false);
@@ -1195,12 +1002,6 @@ impl Browser {
                             })?;
                         }
                         // The page may add its video a little later.
-                        "seek" => {
-                            let at = a["at"].as_f64().unwrap_or(0.);
-                            let script = format!("(()=>{{let n=0;const timer=setInterval(()=>{{const v=[...document.querySelectorAll('video,audio')].sort((a,b)=>b.clientWidth*b.clientHeight-a.clientWidth*a.clientHeight)[0];if(v?.readyState){{v.currentTime={at};v.play().catch(()=>{{}})}}if(v?.readyState||++n>40)clearInterval(timer)}},250)}})()");
-                            native::cdp(&t.view, "Runtime.evaluate", json!({"expression":script,"userGesture":true}), |_| {})
-                                .map_err(|e| e.to_string())?;
-                        }
                         // The small window follows the video of the tab the user left.
                         "mini" => {
                             let script = if a["on"] == true {
@@ -1270,7 +1071,6 @@ fn main() {
     app_id::set();
     // The installer calls these to list SearchIt among the browsers and to remove it.
     match std::env::args().nth(1).as_deref() {
-        Some("--servo-renderer") => std::process::exit(servo::run_renderer()),
         Some("--register") => std::process::exit(native::register().is_err().into()),
         Some("--unregister") => return native::unregister(),
         _ => native::announce(),
@@ -1427,17 +1227,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             && !flag("--no-ubo")
             && had("extension")
             && saved.as_ref().is_some_and(|s| !s["full"].is_null());
-    // Servo loads its own filters. On a Servo startup let create() start the
-    // second copy when a WebView2 page actually needs it.
-    let start_servo = saved.as_ref().is_some_and(|s| s["web"] == "servo") && servo::installed();
     if !ubo && !agent {
         block::set_full(saved.as_ref().is_none_or(|s| s["full"] != false));
-        if !start_servo {
-            block::prepare();
-        }
+        block::prepare();
     }
     let site = ubo || !agent && !private && (had("extension") || had("site"));
-    let mut servo = servo::Servo::default();
     let warm = if agent || private || test_port.is_some() {
         None
     } else {
@@ -1449,21 +1243,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .and_then(|t| t["container"].as_str())
             .filter(|s| safe_name(s))
             .unwrap_or("default");
-        if start_servo {
-            let folder = root.join(format!("servo-{container}"));
-            let flags: &[&str] = if saved["full"] == false {
-                &["--basic"]
-            } else {
-                &[]
-            };
-            let _ = servo.warm(container, window.hwnd(), &folder, flags, &proxy);
-            None
-        } else {
-            let dir = page_folder(&root, site, container);
-            native::warm(window.hwnd(), &dir, PAGE_ARGS, site)
-                .ok()
-                .map(|w| (dir, w))
-        }
+        let dir = page_folder(&root, site, container);
+        native::warm(window.hwnd(), &dir, PAGE_ARGS, site)
+            .ok()
+            .map(|w| (dir, w))
     };
     let bar = if agent {
         None
@@ -1540,8 +1323,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         passwords: true,
         parked: vec![],
         recording: None,
-        servo,
-        handoffs: sessions::Handoffs::default(),
         full: true,
         warm,
     };
@@ -1570,7 +1351,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .inner_size()
             .to_logical::<f64>(app.window.scale_factor());
         b.set_bounds(bounds(0., 0., size.width, size.height))?;
-        app.servo.above = native::hwnd(b).ok();
     }
     use std::time::{Duration, Instant};
     #[cfg(feature = "desktop-bench")]
@@ -1616,9 +1396,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         let mut wake = trim_at;
-        if let Some(at) = app.servo.expire_standby() {
-            wake = Some(wake.map_or(at, |t| t.min(at)));
-        }
         for (&id, tab) in &mut app.tabs {
             if let Some(deadline) = tab.boot_deadline {
                 if deadline <= Instant::now() {
@@ -1668,7 +1445,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             native::low_memory(&tab.view, hidden);
                         }
                     }
-                    app.servo.tell_all("minimized", json!({"op":"minimized","on":hidden}));
                 }
                 // Minimizing reports a sliver. Keep the viewport and any agents intact.
                 if hidden {
@@ -1894,8 +1670,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Cmd::AgentGone => desk.gone(&mut app),
                 Cmd::Task(v) => app.emit(json!(["task", v])),
                 Cmd::Idle(i, result) => app.emit(json!(["idle", i, result])),
-                Cmd::Servo(run, container, v) => app.served(run, &container, v),
-                Cmd::Handoff(id, token, result) => app.web_session_reply(id, token, result),
                 Cmd::BrowserExited(id, browser) => {
                     // Each WebView in the failed process can report its exit. Remove
                     // that process's tabs once, leaving the other containers alone.
@@ -1921,11 +1695,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 Cmd::Page(i, v) => {
-                    // It only helped to clear the data of a page Servo shows.
                     if !v["cleared"].is_null() {
-                        if app.servo.has(i) {
-                            app.tabs.remove(&i);
-                        }
                         app.emit(json!(["page", i, v]));
                     } else if app.tabs.get(&i).is_some_and(|t| !t.prepared && t.booting.is_none()) {
                         app.emit(json!(["page", i, v]));

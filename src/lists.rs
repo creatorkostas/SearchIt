@@ -105,7 +105,6 @@ pub fn decode(base64: &str) -> Vec<u8> {
 }
 
 impl Engines {
-    /// Both browsers use the same site rules and exceptions for generic selectors.
     pub fn selectors(&self, seen: &str, exceptions: &HashSet<String>) -> Option<Value> {
         let seen: Value = serde_json::from_str(seen).ok()?;
         let names = |i: usize| {

@@ -47,10 +47,9 @@ jobs:
         run: |
           import tomllib
           from pathlib import Path
-          for folder in (Path("."), Path("engine")):
-              for name in ("Cargo.toml", "Cargo.lock"):
-                  with (folder / name).open("rb") as file:
-                      tomllib.load(file)
+          for name in ("Cargo.toml", "Cargo.lock"):
+              with Path(name).open("rb") as file:
+                  tomllib.load(file)
 
       - name: Check PowerShell syntax
         shell: pwsh

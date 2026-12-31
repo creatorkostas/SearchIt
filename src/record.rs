@@ -17,7 +17,7 @@ const MOST: usize = 100;
 pub struct Recording {
     pub tab: u64,
     steps: Vec<Value>,
-    _binding: Option<Binding>,
+    _binding: Binding,
 }
 struct Binding {
     view: Rc<WebView>,
@@ -26,13 +26,6 @@ struct Binding {
     script: Rc<RefCell<Value>>,
 }
 impl Recording {
-    pub fn servo(tab: u64, url: &str) -> Self {
-        Self {
-            tab,
-            steps: vec![json!({"action":"open","url":url})],
-            _binding: None,
-        }
-    }
     pub fn start(
         view: Rc<WebView>,
         tab: u64,
@@ -87,12 +80,12 @@ impl Recording {
         Ok(Recording {
             tab,
             steps: vec![json!({"action":"open","url":url})],
-            _binding: Some(Binding {
+            _binding: Binding {
                 view,
                 receiver,
                 token,
                 script,
-            }),
+            },
         })
     }
     /// Adds a step and returns how many there are.

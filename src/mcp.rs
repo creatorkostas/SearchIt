@@ -30,9 +30,6 @@ pub enum Event {
     Window(Value, Reply),
     AgentGone,
     Task(Value),
-    /// What a Servo program says: its number, its container and the message.
-    Servo(u64, String, Value),
-    Handoff(u64, u64, Option<Value>),
     /// The encrypted address to open instead of the one asked for.
     Encrypt(u64, String, String),
     /// No encrypted connection. The flag says whether an error page took the place of the last page.

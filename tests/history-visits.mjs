@@ -1,4 +1,4 @@
-// Run against a local release with both engines. All navigation stays on loopback.
+// All navigation stays on loopback.
 import assert from 'node:assert/strict'
 import {once} from 'node:events'
 import {createServer} from 'node:http'
@@ -20,11 +20,11 @@ async function run(engine){
   assert.fail(expr+' '+JSON.stringify(await js('[state.tabs,peek,state.history.slice(0,5)]')))
  }
  try{
-  await js(`state.updates=false;chooseEngine('${engine}')`)
+  await js(`state.updates=false`)
   async function load(path,preview=false){
    const t=preview?'peek':'active()'
    await js(`${preview?'glance':'fresh'}('${origin}${path}')`)
-   await until(`${t}?.title==='${path}'&&!${t}.loading&&!!${t}.servo===${engine==='servo'}`)
+   await until(`${t}?.title==='${path}'&&!${t}.loading`)
    return await js(t+'.id')
   }
   const first=await load('/first')
@@ -62,7 +62,6 @@ async function run(engine){
   await js(`glance('${origin}/pending');$('keep').click()`)
   await until(`state.history[0]?.[1]==='${origin}/pending'&&active().title==='/pending'`)
   assert.equal(await js("state.history.filter(entry=>entry[1].endsWith('/pending')).length"),1)
-  if(engine==='webview'){
    const timing=await js(`(()=>{
     state.history=Array.from({length:2000},(_,i)=>['Page '+i,'https://p'+i+'.test/',i])
     const times=[],t={url:'https://new.test/',title:'Repeated'}
@@ -79,11 +78,10 @@ async function run(engine){
    console.log('200 revisits in a 2,000-entry history',timing)
    assert.equal(timing.count,2000)
    assert.equal(timing.unique,2000)
-  }
   console.log(engine,'history checks completed')
  }finally{await app.stop()}
 }
 try{
- for(const engine of ['webview','servo'])await run(engine)
+ await run('webview')
  assert.deepEqual(failures,[])
 }finally{server.close();server.closeAllConnections()}

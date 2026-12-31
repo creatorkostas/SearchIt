@@ -56,7 +56,7 @@ function applyPressure(m){
  for(const t of candidates.slice(0,4))hibernate(t,true)
 }
 let resourceView
-const resourceName=kind=>({app:'SearchIt',servo:'Servo','webview-browser':'WebView2','webview-renderer':'WebView2 renderer','webview-utility':'WebView2 utility','webview-gpu':'WebView2 GPU','webview-other':'WebView2 process'}[kind]||kind)
+const resourceName=kind=>({app:'SearchIt','webview-browser':'WebView2','webview-renderer':'WebView2 renderer','webview-utility':'WebView2 utility','webview-gpu':'WebView2 GPU','webview-other':'WebView2 process'}[kind]||kind)
 function taskManager(){
  const summary=node('p','Measuring resources…','dim'),processes=node('div','','processes'),tabs=node('div','')
  const labels=row(...['Process','PID','CPU','Memory'].map(s=>node('strong',s)))
@@ -82,7 +82,7 @@ function taskManager(){
   const live=new Set(state.tabs),visible=shown()
   for(const [t,r] of tabList){
    if(!live.has(t)){r.remove();tabList.delete(t);continue}
-   const status=t.sleep?'Sleeping':t.crashed?'Crashed':!living.has(t.id)?'Unloaded':t.servo?'Servo':'WebView2'
+   const status=t.sleep?'Sleeping':t.crashed?'Crashed':!living.has(t.id)?'Unloaded':'WebView2'
    const info=status+' · '+t.space+' · '+t.container
    if(r.children[1].textContent!==info)r.children[1].textContent=info
    r.children[2].disabled=!living.has(t.id)||visible.includes(t)||!!t.audio||t.id===recording?.id
@@ -148,7 +148,6 @@ function restoreSnapshot(s){
 let statsToken=0,statsView
 function blockingDashboard(){
  const total=node('h2',''),sites=node('div',''),kinds=node('div',''),hosts=node('div','')
- const parts=new Map()
  function fill(out,counts){
   const sorted=[...counts].sort((a,b)=>b[1]-a[1])
   out.replaceChildren(...sorted.map(([name,count])=>{
@@ -158,20 +157,15 @@ function blockingDashboard(){
    return bar
   }))
  }
- function update(data,container){
-  parts.set(container,data)
-  let n=0
-  for(const v of parts.values())n+=v.total
-  total.textContent=n.toLocaleString()+' blocked requests'
+ function update(data){
+  total.textContent=data.total.toLocaleString()+' blocked requests'
   for(const [key,out] of [['sites',sites],['kinds',kinds],['hosts',hosts]]){
-   const counts=new Map()
-   for(const v of parts.values())for(const [k,n] of Object.entries(v[key]))counts.set(k,(counts.get(k)||0)+n)
-   fill(out,counts)
+   fill(out,Object.entries(data[key]))
   }
  }
- function refresh(reset=false){parts.clear();send('block-stats',{token:++statsToken,reset})}
+ function refresh(reset=false){send('block-stats',{token:++statsToken,reset})}
  sheet('Blocking dashboard',row(total,toolButton('Refresh',()=>refresh()),toolButton('Reset counts',()=>refresh(true))),
-  node('p','Built-in filters in this window and its running Servo containers. Counts stay in memory. Extension activity and cosmetic hiding are excluded.','dim'),
+  node('p','Built-in filters in this window. Counts stay in memory. Extension activity and cosmetic hiding are excluded.','dim'),
   node('h3','Sites visited'),sites,node('h3','Request types'),kinds,node('h3','Blocked domains'),hosts)
  statsView=update;cleanupTool=()=>{statsView=null};refresh()
 }
@@ -348,7 +342,7 @@ function customHome(){
 const previewCache=new Map(),previewCard=$('tabPreview'),previewTimers=new Map()
 const previewBudget=2*1024*1024,previewReuseMs=30000
 let previewTimer,previewToken=0,hoverTab,hoverAnchor
-// Both engines wait for a visible frame to answer a screenshot request.
+// WebView2 waits for a visible frame to answer a screenshot request.
 // Avoid GPU readback during playback and reuse a recent frame on quick revisits.
 const canCapture=t=>state.previews&&!privateMode&&!full&&!t.audio&&!t.loading&&
  t.url&&!t.agent&&!t.crashed&&!t.insecure
@@ -380,7 +374,7 @@ function beginHover(t,anchor){
  hoverTab=t;hoverAnchor=anchor
  previewTimer=setTimeout(()=>{
   if(!anchor.isConnected||!panel.hidden||dragged||t===active())return
-  const meta=t.sleep?'Sleeping':t.crashed?'Crashed':!living.has(t.id)?'Unloaded':t.servo?'Servo':'WebView2'
+  const meta=t.sleep?'Sleeping':t.crashed?'Crashed':!living.has(t.id)?'Unloaded':'WebView2'
   previewCard.replaceChildren(node('strong',t.title||pretty(t.url),'grow'),node('div',host(t.url)+' · '+meta,'dim'))
   const bounds=anchor.getBoundingClientRect(),flat=mode()==='horizontal'
   previewCard.style.left=Math.max(6,Math.min(innerWidth-282,flat?bounds.left:bounds.right+8))+'px'
@@ -400,25 +394,26 @@ async function gotThumbnail(t,v){
  if(v.token!==t.previewToken)return
  let data
  try{
-  if(!state.previews||typeof v.thumbnail!=='string'||!v.thumbnail||v.thumbnail.length>(t.servo?900000:4000000))return
-  data='data:image/'+(t.servo?'png':'jpeg')+';base64,'+v.thumbnail
-  if(!t.servo){
-   const img=new Image()
-   img.src=data
-   await img.decode()
-   // Navigation or closing the tab can invalidate this capture during decode.
-   if(t.previewToken!==v.token||!state.previews)return
-   const scale=Math.min(320/img.naturalWidth,400/img.naturalHeight,1)
-   const canvas=document.createElement('canvas')
-   canvas.width=Math.max(1,Math.round(img.naturalWidth*scale))
-   canvas.height=Math.max(1,Math.round(img.naturalHeight*scale))
-   canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height)
-   data=canvas.toDataURL('image/jpeg',.65)
-  }
+  if(!state.previews||typeof v.thumbnail!=='string'||!v.thumbnail||v.thumbnail.length>4000000)return
+  data='data:image/jpeg;base64,'+v.thumbnail
+  const img=new Image()
+  img.src=data
+  await img.decode()
+  // Navigation or closing the tab can invalidate this capture during decode.
+  if(t.previewToken!==v.token||!state.previews)return
+  const scale=Math.min(320/img.naturalWidth,400/img.naturalHeight,1)
+  const canvas=document.createElement('canvas')
+  canvas.width=Math.max(1,Math.round(img.naturalWidth*scale))
+  canvas.height=Math.max(1,Math.round(img.naturalHeight*scale))
+  canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height)
+  data=canvas.toDataURL('image/jpeg',.65)
  }catch{return}
  finally{if(t.previewToken===v.token)delete t.previewToken}
+ cacheThumbnail(t,data)
+}
+function cacheThumbnail(t,data){
  previewCache.delete(t.id)
- // Encoded PNG sizes vary considerably. Bound the total ASCII payload as
+ // Encoded image sizes vary considerably. Bound the total ASCII payload as
  // well as the entry count, including after clearing history or preferences.
  let size=data.length
  for(const entry of previewCache.values())size+=entry.data.length

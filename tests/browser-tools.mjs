@@ -23,14 +23,14 @@ async function exercise(engine){
  }
  async function page(path){
   await js(`fresh('${origin}${path}')`)
-  await until(`active().title==='${path}'&&!active().loading&&!!active().servo===${engine==='servo'}`)
+  await until(`active().title==='${path}'&&!active().loading`)
   return await js('active().id')
  }
  try{
-  await js(`state.updates=false;chooseEngine('${engine}')`)
+  await js(`state.updates=false`)
   const a=await page('/first'),b=await page('/second')
   await js('menu()');await click('Browser tools');await click('Browser task manager')
-  await until(`panel.querySelectorAll('[data-process]').length>1&&panel.textContent.includes('${engine==='servo'?'Servo':'WebView2'}')`)
+  await until(`panel.querySelectorAll('[data-process]').length>1&&panel.textContent.includes('WebView2')`)
   await until(`[...panel.querySelectorAll('[data-process]')].some(r=>r.children[2].textContent.includes('%')&&r.children[3].textContent.includes('B'))`)
   await js('hide();blockingDashboard()')
   await until("panel.querySelector('.count-bar')&&panel.textContent.includes('127.0.0.1')")
@@ -92,7 +92,7 @@ async function exercise(engine){
    forgetThumbnail(t)
    previewCache.clear()
    for(let id=1000;id<1012;id++){
-    gotThumbnail({id,servo:true,url:t.url,previewToken:id},{token:id,thumbnail:'a'.repeat(460000)})
+    cacheThumbnail({id,url:t.url},'a'.repeat(460000))
    }
    return [reused,quiet,resumed,previewCache.size,previewCache.has(1011),previewCache.has(1000)]
   })()`),[true,true,true,4,true,false])
@@ -100,5 +100,5 @@ async function exercise(engine){
  }finally{await app.stop()}
 }
 try{
- for(const engine of process.argv.slice(3).length?process.argv.slice(3):['webview','servo'])await exercise(engine)
+ await exercise('webview')
 }finally{server.close();server.closeAllConnections()}

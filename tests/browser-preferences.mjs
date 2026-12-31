@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
 import {setTimeout as delay} from 'node:timers/promises'
 import {start} from './ui.mjs'
-import {inspectWindow} from './servo-window.mjs'
 
 const server=createServer((req,res)=>{
  res.setHeader('content-type','text/html')
@@ -66,23 +65,6 @@ try{
  assert.equal(await j('workspaceTint()'),'#c5387a')
  await app.shell.js('actions.New()')
  assert.equal(await app.shell.js("!active().settings&&!$('home').hidden"),true)
- if(await j('servoHere')){
-  await j(`chooseEngine('servo');open('${url}/servo')`)
-  await until("active().servo&&active().title==='/servo'&&!active().loading")
-  // The renderer publishes its first hit-test data after the load event.
-  await delay(500)
-  const count=await j('state.tabs.length')
-  await inspectWindow(app.child.pid,`
-   $pt=[IntPtr]((48 -shl 16) -bor 70)
-   [void][Motion]::PostMessage($h,512,[IntPtr]0,$pt)
-   [void][Motion]::PostMessage($h,519,[IntPtr]16,$pt)
-   [void][Motion]::PostMessage($h,520,[IntPtr]0,$pt)
-   "true"`)
-  await until('state.tabs.length==='+ (count+1))
-  assert.equal(await j('active().url'),url+'/servo')
-  assert.equal(await j('state.tabs.at(-1).url'),url+'/next')
-  console.log('Servo middle-click passed')
- }
  console.log('Background links, foreground popups, settings and session restore passed')
 }finally{
  server.close()

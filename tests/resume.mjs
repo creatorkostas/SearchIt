@@ -1,4 +1,4 @@
-// Run with matching desktop and Servo builds. All pages and media are local.
+// All pages and media are local.
 import assert from 'node:assert/strict'
 import {once} from 'node:events'
 import {readFileSync,mkdtempSync,rmSync} from 'node:fs'
@@ -54,11 +54,10 @@ async function page(path){
  return await js('state.active')
 }
 try{
- for(const engine of (process.argv[3]?[process.argv[3]]:['webview','servo'])){
+  const engine='webview'
   const profile='resume-'+engine+'-'+process.pid
   await launch(profile)
-  if(engine==='servo')assert.equal(await js('servoHere'),true,'missing Servo build')
-  await js(`state.updates=false;chooseEngine('${engine}')`)
+  await js(`state.updates=false`)
   const raw=origin+'/a?utm_source=x&v=1%202&v=A+B&%67clid=ad&FBCLID=x#part?utm_term=x'
   const clean=origin+'/a?v=1%202&v=A+B#part?utm_term=x'
   assert.equal(await js(`cleanLink('${raw}')`),clean)
@@ -80,7 +79,7 @@ try{
   assert.equal(await js('active().url'),raw)
   const url=origin+'/watch-'+engine
   await js(`open('${url}')`)
-  await until(`!!active().servo===${engine==='servo'}&&active().title==='1/875/15/1'&&!active().loading`)
+  await until(`active().title==='1/875/15/1'&&!active().loading`)
   const watch=await js('state.active')
   await js('rate(1.5)')
   await until("active().title==='1/875/15/1.5'")
@@ -113,7 +112,6 @@ try{
   await js(`select(${a});hibernate(tabById(${restored}));select(${restored})`)
   await delay(400)
   assert.equal(await js('!active().sleep&&living.has(state.active)'),true)
-  if(engine==='webview'){
    await js(`select(${a})`)
    const form=await app.connect('native-default',t=>t.url===origin+'/a')
    await form.js("document.querySelector('input').focus()")
@@ -126,10 +124,8 @@ try{
    await form.js("document.querySelector('input').value=''")
    await js(sleepPane)
    await until(`tabById(${a}).sleep&&shown().length===1`)
-  }
   console.log(engine,'clean links, split layouts, sleep, media position, per-site speed and reset passed')
   await stop()
- }
 }finally{
  await app?.stop()
  server.close();server.closeAllConnections()

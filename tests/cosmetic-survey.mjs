@@ -3,7 +3,7 @@ import {runInNewContext} from 'node:vm'
 import assert from 'node:assert/strict'
 
 // Insert descendants after their parent, then edit a deep descendant in the
-// same batch. Large surveys must fit the native console bridge on Servo.
+// same batch. Large surveys must fit the message size limit.
 const sent=[],rules=[]
 let observer,work,scans=0
 const element=(id,parentNode=null)=>({
@@ -16,7 +16,7 @@ root.children=[middle,inner,...Array.from({length:6500},(_,i)=>element('名字-'
 inner.children=root.children.slice(2)
 root.childElementCount=1
 inner.childElementCount=inner.children.length
-const host={searchit:{hide:async(url,text)=>{
+const host={sync:{searchit:{rules:()=>JSON.stringify({css:'',rules:[],calls:[],generic:true})}},searchit:{hide:async(url,text)=>{
  sent.push(text)
  return '[".ad"]'
 }}}
@@ -32,7 +32,7 @@ const context={
  addEventListener(){},setTimeout:f=>{work=f;return 1},
 }
 const source=readFileSync(new URL('../src/cosmetic.js',import.meta.url),'utf8')
-runInNewContext(source.replace('/*HOST*/',"host,null,{css:'',rules:[],calls:[],generic:true}"),context)
+runInNewContext(source.replace('/*HOST*/','host'),context)
 const outside=element('outside')
 observer([{type:'childList',addedNodes:[root,inner].map(e=>Object.assign(e,{nodeType:1}))},
  {type:'attributes',target:inner},{type:'attributes',target:outside}])
