@@ -13,6 +13,7 @@ pub type Reply = Sender<Result<String, String>>;
 pub enum Event {
     Call(Value, Reply),
     Bar(String),
+    SaveFailed(String),
     Key(String),
     Starting(u64, u64),
     Dom(u64, u64, String),
@@ -43,6 +44,9 @@ pub enum Event {
     Unlocked(Value, bool),
     Transfer(Value),
     Sites(Value),
+    Extensions(u64, Value),
+    StoreUpdate(std::path::PathBuf, crate::store::Package),
+    Store(u64, u64, String, Result<crate::store::Package, String>),
     Exit,
 }
 const ACTIONS: &str = "open snapshot diff read markdown search structured click fill submit press hover scroll wait batch history replay save run tasks new tabs switch close show hide network console screenshot upload downloads timing metrics back forward reload";

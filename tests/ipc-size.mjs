@@ -60,6 +60,11 @@ try{
       if(i===6)state.bookmarks[0][0]='Revised'
       if(i===7)delete state.toDelete
       if(i===8)state.tabs.splice(0,1)
+      if(i===9){
+       delete state.icons.example0
+       state.icons.example1='updated'
+       state.icons.newHost='b'.repeat(1500)
+      }
       flush()
      }
      const before=count.save
@@ -88,6 +93,9 @@ try{
    assert.equal(saved.tabs.length,101)
    assert.equal(saved.tabs.at(-1).used,1700000000100)
    assert.equal(Object.keys(saved.icons).length,40)
+   assert(!('example0' in saved.icons))
+   assert.equal(saved.icons.example1,'updated')
+   assert.equal(saved.icons.newHost,'b'.repeat(1500))
    assert(!('toDelete' in saved))
    assert.equal(result.count.layout,24)
    if(index===builds.length-1){

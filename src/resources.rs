@@ -149,14 +149,14 @@ pub fn sample(app: &crate::Browser) -> Value {
     if let Some(bar) = &app.bar {
         environment(&mut groups, bar.environment(), None, None);
     }
-    if let Some((path, warm)) = &app.warm {
-        if let Some(env) = warm.borrow().environment.clone() {
-            let name = path.file_name().and_then(|n| n.to_str()).and_then(|n| {
-                n.strip_prefix("site-")
-                    .or_else(|| n.strip_prefix("native-"))
-            });
-            environment(&mut groups, env, name, None);
-        }
+    if let Some((path, warm)) = &app.warm
+        && let Some(env) = warm.borrow().environment.clone()
+    {
+        let name = path.file_name().and_then(|n| n.to_str()).and_then(|n| {
+            n.strip_prefix("site-")
+                .or_else(|| n.strip_prefix("native-"))
+        });
+        environment(&mut groups, env, name, None);
     }
     web_processes(groups, &mut processes);
     // ALL_PROCESSOR_GROUPS includes machines with more than 64 logical CPUs.

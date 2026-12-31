@@ -26,7 +26,7 @@ try{
  // Focus moves the toolbar and the outline to that page
  await j(`send('page',{id:${tab('/c')}.id})`);await until('focused page leads',`active().title==='/c'`);await same('split stays',names,'/a,/e,/c,/d')
  ok('outline follows',await j(`(()=>{
-  const [panes,regions]=JSON.parse(previousLayout.geometry)
+  const {rows:panes,regions}=previousLayout
   const [x,y]=regions[panes.find(v=>v[0]===state.active)[1]]
   const ring=$('ring')
   return !ring.hidden&&ring.offsetLeft===Math.round(x-2)&&ring.offsetTop===Math.round(y-2)

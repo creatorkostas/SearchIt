@@ -286,21 +286,195 @@ fn extension_id(ext: &ICoreWebView2BrowserExtension) -> Option<(String, bool)> {
         Some((take_pwstr(raw), enabled.as_bool()))
     }
 }
-/// Switches an extension of this profile off. It keeps its settings for later.
-pub fn stop_extension(view: &WebView) -> windows_core::Result<()> {
+/// Only installed, enabled Web Store extensions participate. Check again after
+/// the download so a user disabling or removing one wins over the update.
+pub fn store_updates(
+    view: &WebView,
+    data: std::path::PathBuf,
+    major: u64,
+    package: Option<crate::store::Package>,
+    proxy: EventLoopProxy<Event>,
+) -> windows_core::Result<()> {
+    unsafe {
+        let profile = view
+            .webview()
+            .cast::<ICoreWebView2_13>()?
+            .Profile()?
+            .cast::<ICoreWebView2Profile7>()?;
+        let installer = profile.clone();
+        let store = data.join("store-extensions");
+        profile.GetBrowserExtensions(&ProfileGetBrowserExtensionsCompletedHandler::create(
+            Box::new(move |_, list| {
+                let Some(list) = list else { return Ok(()) };
+                let mut count = 0;
+                list.Count(&mut count)?;
+                let mut ids = Vec::new();
+                for i in 0..count {
+                    let Some((id, true)) = extension_id(&list.GetValueAtIndex(i)?) else {continue};
+                    if crate::store::valid_id(&id) && store.join(&id).is_dir() {
+                        ids.push(id);
+                    }
+                }
+                if let Some(package) = package {
+                    let id = package.id.clone();
+                    if !ids.contains(&id) {
+                        let _ = proxy.send_event(Event::Extensions(0,json!({"error":"Enable the extension before updating it."})));
+                        return Ok(());
+                    }
+                    let Ok(swap) = package.replace(&store) else {
+                        let _ = proxy.send_event(Event::Extensions(0,json!({"error":"Cannot replace extension files. Try again later."})));
+                        return Ok(());
+                    };
+                    let path = HSTRING::from(swap.path.as_path());
+                    let fallback = proxy.clone();
+                    let result = installer.AddBrowserExtension(&path,
+                        &ProfileAddBrowserExtensionCompletedHandler::create(Box::new(move |result, ext| {
+                            let ok = result.is_ok() && ext.as_ref().and_then(extension_id).is_some_and(|(key,_)|key==id);
+                            if ok {
+                                swap.commit();
+                                let _ = proxy.send_event(Event::Extensions(0,json!({"changed":"Extension updated. Reload open pages to apply changes."})));
+                                let _ = std::fs::remove_file(store.join(format!(".review-{id}")));
+                            } else {
+                                drop(swap);
+                                let _ = proxy.send_event(Event::Extensions(0,json!({"error":"Extension update failed. Kept the previous version."})));
+                            }
+                            Ok(())
+                        })));
+                    if result.is_err() {
+                        let _ = fallback.send_event(Event::Extensions(0,json!({"error":"WebView2 could not apply the extension update."})));
+                    }
+                    return result;
+                }
+                if !ids.is_empty() {
+                    std::thread::spawn(move || {
+                        for id in ids {
+                            let stamp=store.join(format!(".checked-{id}"));
+                            if stamp.metadata().and_then(|m|m.modified()).ok().and_then(|t|t.elapsed().ok()).is_some_and(|age|age.as_secs()<86400){continue}
+                            if crate::store::installed(&store,&id).is_none(){continue}
+                            let _=std::fs::write(stamp,[]);
+                            if let Ok(pkg)=crate::store::download(&data,&id,major) && pkg.updating() {
+                                if pkg.review["added"].as_array().is_some_and(|a|!a.is_empty()) {
+                                    let _=std::fs::write(store.join(format!(".review-{id}")),[]);
+                                    let _=proxy.send_event(Event::Extensions(0,json!({"error":"An extension needs new permissions. Review it in Settings → Chrome extensions."})));
+                                } else {
+                                    let _=proxy.send_event(Event::StoreUpdate(data.clone(),pkg));
+                                }
+                            }
+                        }
+                    });
+                }
+                Ok(())
+            }),
+        ))
+    }
+}
+
+fn bundled_id(data: &std::path::Path) -> Option<String> {
+    let marker = std::fs::read_to_string(data.join("ubo-installed.txt")).ok()?;
+    Some(marker.split_once('\n')?.0.to_owned())
+}
+
+pub fn manage_extensions(
+    view: &WebView,
+    data: &std::path::Path,
+    install: Option<&std::path::Path>,
+    request: &Value,
+    proxy: EventLoopProxy<Event>,
+) -> windows_core::Result<()> {
+    let tab = request["id"].as_u64().unwrap_or_default();
+    let reply = move |value| {
+        let _ = proxy.send_event(Event::Extensions(tab, value));
+        Ok(())
+    };
+    let bundled = bundled_id(data);
+    let store = data.join("store-extensions");
+    let target = request["extensionId"].as_str().map(str::to_owned);
+    let enable = request["enable"].as_bool();
+    let remove = request["remove"] == true;
+    unsafe {
+        let profile = view.webview().cast::<ICoreWebView2_13>()?.Profile()?
+            .cast::<ICoreWebView2Profile7>()?;
+        if let Some(path) = install {
+            let managed = (request["op"] == "store-install").then(||path.to_owned());
+            return profile.AddBrowserExtension(
+                &HSTRING::from(path),
+                &ProfileAddBrowserExtensionCompletedHandler::create(Box::new(move |result, ext| {
+                    if result.is_err() || ext.is_none() {
+                        if let Some(path) = managed { let _ = std::fs::remove_dir_all(path); }
+                        return reply(json!({"error":"WebView2 could not load this extension. Check its manifest and compatibility."}));
+                    }
+                    reply(json!({"changed":"Extension added. Reload open pages to use it."}))
+                })),
+            );
+        }
+        profile.GetBrowserExtensions(&ProfileGetBrowserExtensionsCompletedHandler::create(
+            Box::new(move |result, list| {
+                let Some(list) = list.filter(|_| result.is_ok()) else {
+                    return reply(json!({"error":"Could not read extensions."}));
+                };
+                let mut count = 0;
+                list.Count(&mut count)?;
+                let mut rows = vec![];
+                for i in 0..count {
+                    let ext = list.GetValueAtIndex(i)?;
+                    let Some((id, enabled)) = extension_id(&ext) else { continue };
+                    // WebView2 also enumerates its PDF viewer and clipboard component.
+                    if matches!(id.as_str(), "mhjfbmdgcfjbbpaeojofohoefgiehjai" | "dgiklkfkllikcanfonkcabmbdfmgleag")
+                        || bundled.as_ref() == Some(&id)
+                    {
+                        continue;
+                    }
+                    if target.as_ref() == Some(&id) {
+                        let reply = reply.clone();
+                        let folder = store.join(&id);
+                        let markers = [store.join(format!(".review-{id}")),store.join(format!(".checked-{id}"))];
+                        let cleanup = remove && crate::store::valid_id(&id);
+                        let done = move |result: windows_core::Result<()>| {
+                            if cleanup && result.is_ok() && folder.is_dir() {
+                                let _ = std::fs::remove_dir_all(folder);
+                                for marker in markers { let _ = std::fs::remove_file(marker); }
+                            }
+                            reply(if result.is_ok() {
+                                json!({"changed":"Extensions updated. Reload open pages to apply changes."})
+                            } else {
+                                json!({"error":"WebView2 could not update this extension."})
+                            })
+                        };
+                        if remove {
+                            return ext.Remove(&BrowserExtensionRemoveCompletedHandler::create(Box::new(done)));
+                        }
+                        if let Some(on) = enable {
+                            return ext.Enable(on, &BrowserExtensionEnableCompletedHandler::create(Box::new(done)));
+                        }
+                    }
+                    let mut name = PWSTR::null();
+                    ext.Name(&mut name)?;
+                    let review = store.join(format!(".review-{id}")).is_file();
+                    let version = crate::store::installed(&store,&id).map(|m|m["version"].clone());
+                    rows.push(json!({"id":id,"name":take_pwstr(name),"enabled":enabled,"review":review,"version":version}));
+                }
+                reply(json!({"rows":rows}))
+            }),
+        ))
+    }
+}
+
+/// Leave user-installed extensions running when the bundled blocker is off.
+pub fn stop_extension(view: &WebView, data: &std::path::Path) -> windows_core::Result<()> {
+    let Some(bundled) = bundled_id(data) else { return Ok(()) };
     unsafe {
         view.webview()
             .cast::<ICoreWebView2_13>()?
             .Profile()?
             .cast::<ICoreWebView2Profile7>()?
             .GetBrowserExtensions(&ProfileGetBrowserExtensionsCompletedHandler::create(
-                Box::new(|_, list| {
+                Box::new(move |_, list| {
                     let Some(list) = list else { return Ok(()) };
                     let mut count = 0;
                     list.Count(&mut count)?;
                     for i in 0..count {
                         let ext = list.GetValueAtIndex(i)?;
-                        if extension_id(&ext).is_some_and(|(_, on)| on) {
+                        if extension_id(&ext).is_some_and(|(id, on)| id == bundled && on) {
                             ext.Enable(
                                 false,
                                 &BrowserExtensionEnableCompletedHandler::create(Box::new(|_| {
@@ -995,7 +1169,8 @@ pub fn watch_page(
                             }
                             if size > 0 && (size as usize) < bytes.len() {
                                 bytes.truncate(size as usize);
-                                tell(json!({"icon":bytes}));
+                                use base64::{Engine, engine::general_purpose::STANDARD};
+                                tell(json!({"icon":STANDARD.encode(bytes)}));
                             }
                             Ok(())
                         })),

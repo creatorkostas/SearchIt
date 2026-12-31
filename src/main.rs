@@ -17,6 +17,7 @@ mod record;
 mod removed;
 mod secure;
 mod session_store;
+mod store;
 mod tasks;
 mod unlock;
 mod update;
@@ -137,7 +138,8 @@ struct Browser {
     tabs: HashMap<u64, Tab>,
     bar: Option<WebView>,
     minimized: bool,
-    session: session_store::Session,
+    session: Option<session_store::Writer>,
+    startup: Option<Value>,
     window: Window,
     proxy: EventLoopProxy<Cmd>,
     root: PathBuf,
@@ -148,8 +150,14 @@ struct Browser {
     popup: bool,
     /// Whether the uBlock Origin extension filters instead of the built-in lists.
     ubo: bool,
-    /// Whether pages live in the folder that can hold the extension.
+    /// Keep the original profile directory, including its sign-ins and extensions.
     site: bool,
+    auto_reject: bool,
+    fingerprint: u8,
+    store_checks: HashMap<PathBuf, std::time::Instant>,
+    store_major: u64,
+    store_generation: u64,
+    store_review: Option<(u64, store::Package)>,
     dark: Option<bool>,
     smartscreen: bool,
     passwords: bool,
@@ -181,7 +189,10 @@ impl Browser {
         result
     }
     fn emit(&self, v: Value) {
-        debug::see(&v);
+        self.emit_ref(&v);
+    }
+    fn emit_ref(&self, v: &Value) {
+        debug::see(v);
         if let Some(b) = &self.bar {
             let _ = b.evaluate_script(&format!("window.receive?.({v})"));
         }
@@ -233,6 +244,15 @@ impl Browser {
         let agent = self.agent;
         let files = !agent && policy.allow.is_empty() && !policy.readonly;
         let mut init = include_str!("privacy.js").to_owned();
+        if self.fingerprint != 0 {
+            init.push_str(";\n");
+            let script = include_str!("fingerprint.js");
+            if self.fingerprint == 2 {
+                init.push_str(&script.replace("/*strict*/false", "true"));
+            } else {
+                init.push_str(script);
+            }
+        }
         if policy.disabled.contains("animations") {
             init.push_str(";addEventListener('DOMContentLoaded',()=>{let s=document.createElement('style');s.textContent='*{animation:none!important;transition:none!important}';document.head.append(s)})");
         }
@@ -244,9 +264,13 @@ impl Browser {
         if !agent {
             init.push_str(";\n");
             init.push_str(include_str!("typed.js"));
+            if self.auto_reject {
+                init.push_str(";\n");
+                init.push_str(include_str!("auto-reject.js"));
+            }
         }
         let builder = WebViewBuilder::new_with_web_context(&mut context)
-            .with_browser_extensions_enabled(self.site)
+            .with_browser_extensions_enabled(self.site || (!agent && !self.private))
             .with_incognito(self.private)
             .with_visible(false)
             .with_focused(false)
@@ -373,8 +397,8 @@ impl Browser {
             .map_err(|e| e.to_string())?;
         }
         block::install(&view, self.policy.clone(), !self.ubo).map_err(|e| e.to_string())?;
-        if self.site && !self.ubo {
-            let _ = native::stop_extension(&view);
+        if !self.ubo && !agent && !self.private {
+            let _ = native::stop_extension(&view, &dir);
         }
         let log = native::Log::default();
         let busy = native::Busy::default();
@@ -442,6 +466,8 @@ impl Browser {
         );
         if agent {
             self.watch(id).map_err(|e| e.to_string())?;
+        } else {
+            self.check_store(id);
         }
         Ok(())
     }
@@ -485,6 +511,25 @@ impl Browser {
         self.emit(json!(["copied"]));
         Ok(())
     }
+    fn check_store(&mut self, id: u64) {
+        if self.private || self.agent { return }
+        let Some(tab) = self.tabs.get(&id) else { return };
+        let dir = self.folder(&tab.container);
+        if self.store_checks.get(&dir).is_some_and(|at| at.elapsed().as_secs() < 3600)
+            || !dir.join("store-extensions").is_dir() { return }
+        self.store_checks.insert(dir.clone(), std::time::Instant::now());
+        let _ = native::store_updates(&tab.view, dir, self.store_major, None, self.proxy.clone());
+    }
+    fn manage_extensions(&self, a: &Value, install: Option<&std::path::Path>) -> Result<(), String> {
+        if self.private || self.agent {
+            return Err("Extensions require a regular WebView2 window".into());
+        }
+        let tab = self.tabs.get(&a["id"].as_u64().unwrap_or(0))
+            .filter(|t| a["container"] == t.container)
+            .ok_or("Reopen Extensions to connect to this container")?;
+        native::manage_extensions(&tab.view, &self.folder(&tab.container), install, a, self.proxy.clone())
+            .map_err(|e| format!("WebView2 could not manage extensions ({e})"))
+    }
     /// Finishes what the interface asked for once a file is chosen.
     fn picked(&mut self, a: &Value, path: &std::path::Path) -> Result<(), String> {
         let text = || {
@@ -495,6 +540,12 @@ impl Browser {
             "page" => {
                 let url = address(&path.to_string_lossy()).ok_or("Cannot open this file")?;
                 self.emit(json!(["launch", url]));
+            }
+            "extension" => {
+                if path.file_name().is_none_or(|s| s != "manifest.json") {
+                    return Err("Choose the extension’s manifest.json file".into());
+                }
+                self.manage_extensions(a, path.parent())?;
             }
             "bookmarks" => self.emit(json!(["bookmarks", text()?])),
             "passwords" => {
@@ -523,15 +574,15 @@ impl Browser {
             .map_err(|e| e.to_string())
     }
 
-    fn ui(&mut self, s: &str, desk: &mut window::Desk) -> Result<(), String> {
+    fn ui(&mut self, s: String, desk: &mut window::Desk) -> Result<(), String> {
         if !self.private && s.starts_with(r#"{"op":"save","#) {
-            let result = self.session.update(&self.root, s);
+            let result = self.session.as_ref().ok_or("Session unavailable")?.save(s);
             if result.is_err() {
                 self.emit(json!(["resync-session"]));
             }
             return result;
         }
-        let a: Value = serde_json::from_str(s).map_err(|e| e.to_string())?;
+        let a: Value = serde_json::from_str(&s).map_err(|e| e.to_string())?;
         let id = a["id"].as_u64().unwrap_or(0);
         let op = a["op"].as_str().unwrap_or("");
         if op.starts_with("agent") {
@@ -589,7 +640,12 @@ impl Browser {
                     None
                 } else if cfg!(debug_assertions) && std::env::args().any(|a| a == "--test-ui") {
                     Some(json!({}))
+                } else if let Some(saved) = self.startup.take() {
+                    Some(saved)
                 } else {
+                    if let Some(writer) = &self.session {
+                        writer.drain()?;
+                    }
                     let path = self.root.join("session.json");
                     let state = fs::read(&path)
                         .ok()
@@ -600,7 +656,12 @@ impl Browser {
                     }
                     state.flatten()
                 };
-                self.emit(json!(["init", saved, self.private, self.ubo, start_page(), self.site]));
+                let mut init = json!(["init", null, self.private, self.ubo, start_page(), self.site]);
+                init[1] = saved.unwrap_or_default();
+                self.emit_ref(&init);
+                if init[1].is_object() && let Some(writer) = &self.session {
+                    writer.restore(init[1].take())?;
+                }
                 self.window
                     .set_visible(!std::env::args().any(|a| a == "--test-ui"));
             }
@@ -609,7 +670,6 @@ impl Browser {
                 if self.ubo != enabled {
                     self.tabs.clear();
                     self.ubo = enabled;
-                    self.site |= enabled;
                 }
             }
             "hidden" => {
@@ -692,7 +752,13 @@ impl Browser {
                 native::register().map_err(|e| e.to_string())?;
                 native::launch("ms-settings:defaultapps?registeredAppUser=SearchIt")?;
             }
+            "store-check" => {
+                for id in self.tabs.keys().copied().collect::<Vec<_>>() {
+                    self.check_store(id);
+                }
+            }
             "prefs" => {
+                self.store_major = a["major"].as_u64().filter(|n| (100..1000).contains(n)).unwrap_or(145);
                 self.smartscreen = a["smartscreen"] != false;
                 self.passwords = a["passwords"] != false;
                 let keep = a["debug"] != false && !self.private;
@@ -700,7 +766,15 @@ impl Browser {
                 secure::set(a["encrypt"] != false);
                 // Pages get their filters when they are made.
                 self.full = a["full"] != false;
-                if block::set_full(self.full) {
+                let auto_reject = a["autoReject"] != false;
+                let fingerprint = match a["fingerprint"].as_str() {
+                    Some("off") => 0,
+                    Some("strict") => 2,
+                    _ => 1,
+                };
+                if block::set_full(self.full) || self.auto_reject != auto_reject || self.fingerprint != fingerprint {
+                    self.fingerprint = fingerprint;
+                    self.auto_reject = auto_reject;
                     self.tabs.clear();
                 }
                 for t in self.tabs.values() {
@@ -708,12 +782,49 @@ impl Browser {
                         .map_err(|e| e.to_string())?;
                 }
             }
+            "store-download" | "store-install" | "store-cancel" if !self.agent && !self.private => {
+                self.store_generation += 1;
+                let generation = self.store_generation;
+                if op == "store-cancel" {
+                    self.store_review = None;
+                    return Ok(());
+                }
+                let tab = self.tabs.get(&id).ok_or("Reopen the store listing")?;
+                let profile = self.folder(&tab.container);
+                let key = a["extensionId"].as_str().filter(|s| store::valid_id(s))
+                    .ok_or("Invalid Chrome Web Store listing")?.to_owned();
+                if op == "store-download" {
+                    self.store_review = None;
+                    let version = a["major"].as_u64().filter(|n| (100..1000).contains(n)).unwrap_or(145);
+                    let proxy = self.proxy.clone();
+                    std::thread::spawn(move || {
+                        let result = store::download(&profile, &key, version);
+                        let _ = proxy.send_event(Cmd::Store(generation, id, key, result));
+                    });
+                } else if let Some((_, package)) = self.store_review.take()
+                    .filter(|(owner,p)| *owner == id && p.id == key)
+                {
+                    if package.updating() {
+                        return native::store_updates(&tab.view, profile, self.store_major, Some(package), self.proxy.clone())
+                            .map_err(|e| e.to_string());
+                    }
+                    let path = package.install()?;
+                    if let Err(e) = self.manage_extensions(&a, Some(&path)) {
+                        let _ = fs::remove_dir_all(path);
+                        return Err(e);
+                    }
+                } else {
+                    return Err("Review the extension again before installing".into());
+                }
+            }
+            "extensions" => self.manage_extensions(&a, None)?,
             "pick" => {
                 let (filter, name) = match a["what"].as_str().unwrap_or("") {
                     "page" => (
                         "Web pages, PDFs and pictures|*.html;*.htm;*.xhtml;*.mhtml;*.pdf;*.svg;*.png;*.jpg;*.jpeg;*.gif;*.webp;*.avif;*.txt;*.json;*.xml;*.mp4;*.webm;*.mp3|All files|*.*",
                         None,
                     ),
+                    "extension" => ("Unpacked Chrome extension|manifest.json", None),
                     "bookmarks" => ("Bookmark files|*.html;*.htm", None),
                     "passwords" => ("Password exports|*.csv", None),
                     _ => ("Bookmark file|*.html", Some("SearchIt bookmarks.html")),
@@ -812,6 +923,12 @@ impl Browser {
                     self.tabs.remove(&id);
                 }
             }
+            "shape" => {
+                // A toolbar overlay changed. Leave page bounds and Z order alone.
+                if let Some(b) = &self.bar {
+                    native::shape(b, self.window.scale_factor(), &a);
+                }
+            }
             "layout" => {
                 let visible = a["visible"].as_array().ok_or("Missing layout")?;
                 for (i, t) in &mut self.tabs {
@@ -862,7 +979,9 @@ impl Browser {
                 }
                 if let Some(b) = &self.bar {
                     native::raise(b);
-                    native::shape(b, self.window.scale_factor(), &a);
+                    if a["shaped"] != true {
+                        native::shape(b, self.window.scale_factor(), &a);
+                    }
                 }
             }
             "drop" => {
@@ -1231,12 +1350,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         block::set_full(saved.as_ref().is_none_or(|s| s["full"] != false));
         block::prepare();
     }
-    let site = ubo || !agent && !private && (had("extension") || had("site"));
+    // Older uBlock profiles predate the site flag. Both directories now support extensions.
+    let site = if !agent && !private && saved.as_ref().is_some_and(|s| s["site"].is_boolean()) {
+        had("site")
+    } else {
+        ubo || !agent && !private && had("extension")
+    };
     let warm = if agent || private || test_port.is_some() {
         None
     } else {
         // The page the interface will ask for first. A wrong guess only costs the head start.
-        let saved = saved.unwrap_or_default();
+        let saved = saved.as_ref().unwrap_or(&Value::Null);
         let container = saved["tabs"]
             .as_array()
             .and_then(|tabs| tabs.iter().find(|t| t["id"] == saved["active"]))
@@ -1244,7 +1368,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .filter(|s| safe_name(s))
             .unwrap_or("default");
         let dir = page_folder(&root, site, container);
-        native::warm(window.hwnd(), &dir, PAGE_ARGS, site)
+        native::warm(window.hwnd(), &dir, PAGE_ARGS, true)
             .ok()
             .map(|w| (dir, w))
     };
@@ -1307,7 +1431,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         tabs: HashMap::new(),
         bar,
         minimized: false,
-        session: Default::default(),
+        startup: if private || agent { None } else { saved },
+        session: if private || agent {
+            None
+        } else {
+            let p = proxy.clone();
+            Some(session_store::Writer::start(root.clone(), move |error| {
+                let _ = p.send_event(Cmd::SaveFailed(error));
+            })?)
+        },
         window,
         proxy: proxy.clone(),
         root,
@@ -1318,6 +1450,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         popup: !agent || flag("--popups"),
         ubo,
         site,
+        auto_reject: true,
+        fingerprint: 1,
+        store_checks: HashMap::new(),
+        store_major: 145,
+        store_generation: 0,
+        store_review: None,
         dark: None,
         smartscreen: true,
         passwords: true,
@@ -1361,6 +1499,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut suspended = false;
     let mut close_requested = None;
     events.run(move |event, _, flow| {
+        if matches!(event, Event::LoopDestroyed) {
+            if let Some(writer) = app.session.take() {
+                writer.finish();
+            }
+            return;
+        }
         if trim
             && matches!(
                 &event,
@@ -1509,9 +1653,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             return;
                         }
                     }
-                    if let Err(e) = app.ui(&s, &mut desk) {
+                    if let Err(e) = app.ui(s, &mut desk) {
                         app.emit(json!(["error", e]));
                     }
+                }
+                Cmd::SaveFailed(error) => {
+                    app.emit(json!(["resync-session"]));
+                    app.emit(json!(["error", error]));
                 }
                 Cmd::Key(k) => app.emit(json!(["key", k])),
                 Cmd::WarmExtension(i, ext) => {
@@ -1708,6 +1856,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     app.emit(json!(["transfer", v]));
                 }
+                Cmd::StoreUpdate(dir, package) => {
+                    if let Some(tab) = app.tabs.values().find(|t| app.folder(&t.container) == dir) {
+                        let _ = native::store_updates(&tab.view, dir, app.store_major, Some(package), app.proxy.clone());
+                    }
+                }
+                Cmd::Store(generation, ..) if generation != app.store_generation => {}
+                Cmd::Store(_, id, key, result) => match result {
+                    Ok(package) if app.tabs.contains_key(&id) => {
+                        app.emit(json!(["store",id,key,package.review]));
+                        app.store_review = Some((id,package));
+                    }
+                    Err(error) => app.emit(json!(["store",id,key,{"error":error}])),
+                    _ => {}
+                },
+                Cmd::Extensions(id, v) => app.emit(json!(["extensions", id, v])),
                 Cmd::Sites(v) => app.emit(json!(["sites", v])),
                 Cmd::Picked(a, path) => {
                     if let Err(e) = app.picked(&a, &path) {

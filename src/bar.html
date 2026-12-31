@@ -52,8 +52,9 @@ header .icon{width:34px;height:34px;justify-content:center;padding:0}
 #pill:hover{background:color-mix(in oklab,var(--card) 85%,transparent)}
 #pill:focus-within{background:var(--lift);border-color:var(--line)}
 #pill button{width:26px;height:26px;padding:0;justify-content:center;border-radius:7px;color:var(--dim)}
+#pill #storeInstall{width:auto;flex:none;padding:0 10px;color:var(--card);background:var(--accent);font-weight:600}
 #pill svg{width:15px;height:15px}
-#address{flex:1;height:100%;padding:0 4px;outline:0;text-overflow:ellipsis}
+#address{flex:1;min-width:0;height:100%;padding:0 4px;outline:0;text-overflow:ellipsis}
 #pill.on #address:not(:focus){text-align:center}
 #star.on{color:var(--accent)}#star.on svg{fill:currentColor}
 .blank #pill{border-radius:18px;padding:0 14px;gap:8px;background:var(--lift);border-color:var(--line);box-shadow:0 18px 44px -20px var(--shade)}
@@ -213,7 +214,7 @@ h2{font-size:17px;font-weight:600;margin:0}p{margin:0;line-height:1.5;text-wrap:
 <div id="wide"><button class="icon" id="loads" title="Downloads" hidden></button><button class="icon" id="split" title="Split view (Ctrl+Shift+S)"></button><button class="icon" id="menu" title="Menu" aria-haspopup="menu"></button>
 <nav id="frame"><button id="min" title="Minimize"></button><button id="max" title="Maximize"></button><button id="close" title="Close"></button></nav></div>
 </header>
-<div id="pill"><button id="site" tabindex="-1"></button><input id="address" placeholder="Search or enter address" aria-label="Address and search" autocomplete="off" spellcheck="false"><button id="shield"></button><button id="star"></button><div id="bar" hidden></div></div>
+<div id="pill"><button id="site" tabindex="-1"></button><input id="address" placeholder="Search or enter address" aria-label="Address and search" autocomplete="off" spellcheck="false"><button id="storeInstall" hidden title="Review and install this extension in SearchIt">Install</button><button id="shield"></button><button id="star"></button><div id="bar" hidden></div></div>
 <nav id="strip" class="scroll" hidden aria-label="Tabs"></nav>
 <aside id="side">
 <button id="space" aria-haspopup="menu"></button>
@@ -262,14 +263,21 @@ function icon(name){
 }
 const paint=(el,name)=>{if(el.dataset.art!==name){el.querySelector('svg')?.remove();el.prepend(icon(name));el.dataset.art=name}}
 const defaults={New:'T',Close:'W',Address:'L',Bookmark:'D',History:'H',Downloads:'J',Private:'Shift+N',Compact:'Shift+B',Split:'Shift+S',Glance:'Shift+G',Reopen:'Shift+T',Next:'Shift+K',Open:'O',Command:'K'}
-const labels={New:'New tab',Close:'Close tab',Address:'Focus address bar',Bookmark:'Bookmark page',History:'History',Downloads:'Downloads',Private:'New private window',Compact:'Hide or show sidebar',Split:'Split view',Glance:'Preview a page',Reopen:'Reopen closed tab',Next:'Next tab',Open:'Open file',Command:'Command bar'}
+const labels={New:'New tab',Close:'Close tab',Address:'Focus address bar',Bookmark:'Bookmark page',History:'History',Downloads:'Downloads',Private:'New private window',Compact:'Hide or show sidebar',Split:'Split view',Glance:'Preview a page',Reopen:'Reopen closed tab',Next:'Next tab',Open:'Open file',Command:'Command palette'}
 const fixed=['Tab','Shift+Tab','1','2','3','4','5','6','7','8','9','F11','+','Shift++','-','0']
 const tints={Lagoon:[195,.045],Moss:[150,.045],Ember:[48,.05],Rose:[5,.045],Iris:[290,.045],Graphite:[230,.008]}
 const engines={ddg:['DuckDuckGo','https://duckduckgo.com/?q='],g:['Google','https://www.google.com/search?q='],b:['Bing','https://www.bing.com/search?q='],br:['Brave Search','https://search.brave.com/search?q=']}
 const bangs={w:'https://en.wikipedia.org/wiki/Special:Search?search=',gh:'https://github.com/search?q=',yt:'https://www.youtube.com/results?search_query=',mdn:'https://developer.mozilla.org/en-US/search?q=',so:'https://stackoverflow.com/search?q=',r:'https://www.reddit.com/search/?q=',...Object.fromEntries(Object.entries(engines).map(([k,v])=>[k,v[1]]))}
 let state={tabs:[],active:0,space:'Home',spaces:['Home'],tints:{},icons:{},bookmarks:[],history:[],keys:{...defaults},layout:'vertical',sidebar:240,tabHeight:36,corner:10,tabRadius:9,uiSize:13,addressWidth:620,minutes:15,theme:'auto',engine:'ddg',downloads:[],zoom:{},smartscreen:true,passwords:true,archive:[],archiveDays:7,folded:{},hidden:{},agents:false,agentSites:[],mini:true,encrypt:true,full:true,paused:[],site:false,log:[],readerSize:19}
 let next=0,panes=[],peek=null,privateMode=false,closed=[],living=new Map(),timer,toastTimer,reveal=false,full=false,profiles=[],about={},update={},sites=[],showSites=null,tasks=[],recording=null
-const tabById=id=>living.get(id)??state.tabs.find(t=>t.id===id)
+function tabById(id){
+ const live=living.get(id)
+ if(live)return live
+ // Sleeping tabs have no controller. Validate the cached slot because a
+ // drag, close or restore can change the array before the next render.
+ const i=stripState?.slots.get(id)
+ return i!==undefined&&state.tabs[i]?.id===id?state.tabs[i]:state.tabs.find(t=>t.id===id)
+}
 const active=()=>tabById(state.active)
 const local=()=>state.tabs.filter(t=>t.space===state.space||t.all)
 // The pages on screen. A split shows while one of its tabs is open, and waits while another tab is.
@@ -370,6 +378,7 @@ function flush(){
  clearTimeout(timer);saveDeadline=undefined
  if(privateMode)return
  const set=Object.create(null),lists=Object.create(null),next=new Map()
+ let icons
  for(const [key,value] of Object.entries(state)){
   const old=sessionFields.get(key)
   if(sessionLists.has(key)&&Array.isArray(value)){
@@ -377,9 +386,13 @@ function flush(){
    if(change)lists[key]=change.patch
    next.set(key,change?.next??old)
   }else if(key==='icons'){
-   const names=Object.keys(value),previous=old&&Object.keys(old)
-   if(old&&names.length===previous.length&&names.every((k,i)=>k===previous[i]&&value[k]===old[k]))next.set(key,old)
-   else{set[key]=value;next.set(key,{...value})}
+   // A new favicon shouldn't send the other 299 PNGs back to the host.
+   if(!old)icons=value
+   else{
+    for(const k in old)if(!Object.hasOwn(value,k))(icons??=Object.create(null))[k]=null
+    for(const k in value)if(value[k]!==old[k])(icons??=Object.create(null))[k]=value[k]
+   }
+   next.set(key,icons?{...value}:old)
   }else{
    const encoded=JSON.stringify(value)
    if(encoded===undefined)continue
@@ -388,8 +401,8 @@ function flush(){
   }
  }
  const remove=[...sessionFields.keys()].filter(k=>!next.has(k))
- if(sessionSeq&&!remove.length&&!Object.keys(set).length&&!Object.keys(lists).length)return
- send('save',{seq:sessionSeq+1,set,lists,remove})
+ if(sessionSeq&&!icons&&!remove.length&&!Object.keys(set).length&&!Object.keys(lists).length)return
+ send('save',{seq:sessionSeq+1,set,lists,remove,icons})
  sessionFields=next;sessionSeq++
 }
 function node(tag,text,cls=''){const e=document.createElement(tag);e.className=cls;e.textContent=text;return e}
@@ -423,6 +436,7 @@ function urlFor(raw){
 }
 const mode=()=>innerWidth<820?'compact':state.layout
 let previousLayout,layoutWidth,layoutHeight,layoutScale
+const sameRect=(a,b)=>a?.length===b?.length&&a.every((v,i)=>v===b[i])
 function layout(){
  const m=mode(),t=active(),all=shown(t),wide=m==='vertical',left=wide?state.sidebar:8,top=m==='horizontal'?90:48
  layoutWidth=innerWidth;layoutHeight=innerHeight;layoutScale=devicePixelRatio
@@ -430,7 +444,7 @@ function layout(){
  const covered=full&&t?.url
  $('ring').hidden=covered||all.length<2
  // The address bar docks in the toolbar, or sits in the middle of a blank tab.
- const from=Math.max(left,156),room=innerWidth-from-($('loads').hidden?228:264),blank=!t?.url&&!t?.settings
+ const from=Math.max(left,156),room=innerWidth-from-fitToolbar(from),blank=!t?.url&&!t?.settings
  const w=blank?Math.min(620,page.w-48):Math.min(state.addressWidth,room),spot=blank
   ?{left:page.x+(page.w-w)/2,top:page.y+Math.max(78,page.h*.27),width:w,height:58}
   :{left:from+(room-w)/2,top:7,width:w,height:34}
@@ -447,13 +461,13 @@ function layout(){
  const visible=[],regions=[]
  const put=(t,x,y,w,h,r=state.corner)=>{
   if(!t?.url||t.crashed||t.insecure)return
-  if(!living.has(t.id)){living.set(t.id,t);t.zoom=1;t.audio=t.muted=t.mini=false}
+  if(!living.has(t.id)){living.set(t.id,t);t.zoom=1;t.audio=t.muted=t.mini=t.loadedView=false}
   t.viewWidth=w;t.viewHeight=h
   const at=visible.findIndex(v=>v.id===t.id);if(at>=0)visible.splice(at,1)
-  visible.push({id:t.id,container:t.container,url:t.url,rect:regions.length})
+  visible.push({id:t.id,container:t.container,url:t.url,rect:regions.length,loaded:t.loadedView})
   regions.push([x,y,w,h,r])
  }
- const robot=state.tabs.find(t=>t.agent)
+ const robot=agentTab?.agent&&agentTab
  if(robot&&!robot.crashed)visible.push({id:robot.id,container:robot.container,url:robot.url,rect:[page.x,page.y,page.w,page.h]})
  const [half,tall]=dividers(page,covered||peek?0:all.length)
  if(covered)put(t,0,0,innerWidth,innerHeight,0)
@@ -473,6 +487,7 @@ function layout(){
    put(peek,g.x+6,g.y+43,g.w-12,g.h-49,9)
   }
  }
+ const pageRegions=regions.length
  placePanel(spot)
  if(!$('toast').hidden)$('toast').style.cssText=`left:${page.x+(page.w-$('toast').offsetWidth)/2}px;top:${innerHeight-24-$('toast').offsetHeight}px`
  if(!$('agent').hidden)$('agent').style.cssText=`left:${page.x+(page.w-$('agent').offsetWidth)/2}px;top:${page.y+10}px`
@@ -481,15 +496,30 @@ function layout(){
  // [tab, region index (or an inline automation rect), URL?, container?].
  // Resizing an existing pane only needs its rectangle, even on a long URL.
  const rows=visible.map(v=>[v.id,v.rect])
- const geometry=JSON.stringify([rows,regions,devicePixelRatio])
- if(geometry===previousLayout?.geometry)return
+ const last=previousLayout
+ const samePages=last?.scale===devicePixelRatio&&last.pageRegions===pageRegions&&
+  rows.length===last.rows.length&&rows.every(([id,rect],i)=>{
+   const old=last.rows[i]
+   return id===old[0]&&(rect===old[1]||Array.isArray(rect)&&sameRect(rect,old[1]))
+  })
+ let matched=0
+ if(last?.scale===devicePixelRatio)
+  while(matched<regions.length&&sameRect(regions[matched],last.regions[matched]))matched++
+ const sameShape=matched===regions.length&&last?.regions.length===matched&&last.scale===devicePixelRatio
+ if(samePages&&matched>=pageRegions){
+  if(!sameShape){
+   send('shape',{regions})
+   last.regions=regions
+  }
+  return
+ }
  for(const [i,v] of visible.entries()){
-  if(!previousLayout?.rows.some(row=>row[0]===v.id)){
+  if(!v.loaded&&!previousLayout?.rows.some(row=>row[0]===v.id)){
    rows[i].push(v.url,v.container)
   }
  }
- send('layout',{visible:rows,regions})
- previousLayout={geometry,rows}
+ send('layout',{visible:rows,regions,shaped:sameShape||undefined})
+ previousLayout={rows,regions,pageRegions,scale:devicePixelRatio}
  // A link can open a different tab or container. Discard only the unused
  // blank, even when the new page lives in a separate WebView2 environment.
  if(warmId&&!state.extension&&t?.url&&visible.some(v=>v.id===t.id)){
@@ -511,7 +541,7 @@ function placePanel(spot){
 }
 const tabRows=new Map()
 function makeRow(tab){
- const r=node('div','','tab'),main=btn('',()=>select(tab.id),'main')
+ const r=node('div','','tab'),main=btn('',()=>select(tab.id,true),'main')
  main.append(node('span','','label grow'),node('span','','box'))
  r.append(main,iconBtn('sound','Mute tab',()=>send('mute',{id:tab.id}),'mini sound'),iconBtn('stop','Close tab',()=>closeTab(tab.id),'mini x'))
  r.onauxclick=e=>{if(e.button===1)closeTab(tab.id)}
@@ -567,8 +597,10 @@ function updateRow(tab){
 function downloadButton(){
  let busy=0,live=false
  for(const d of state.downloads){if(d.state==='active')busy++;if(d.live)live=true}
- $('loads').hidden=!live;$('loads').classList.toggle('primary',!!busy)
+ const changed=live!==($('loads').dataset.live==='yes')
+ $('loads').dataset.live=live?'yes':'no';$('loads').classList.toggle('primary',!!busy)
  $('loads').title=busy?`Downloads (${busy} running)`:'Downloads (Ctrl+'+state.keys.Downloads+')'
+ if(changed&&active())layout()
 }
 // Bookmarks are added and removed as whole rows. Moving them between folders
 // leaves their URLs unchanged, so the toolbar can reuse this index.
@@ -593,11 +625,12 @@ function toolbar(){
  $('back').disabled=!t?.back;$('forward').disabled=!t?.forward;$('reload').disabled=!url
  paint($('reload'),t?.loading?'stop':'reload');$('reload').title=t?.loading?'Stop loading':'Reload (Ctrl+R)'
  $('bar').hidden=!t?.loading||!url
+ $('storeInstall').hidden=!url||privateMode||!storeId(url)
  paint($('site'),t?.settings?'gear':!url?'search':t.insecure?'warn':isFile(url)?'folder':/^https:/i.test(url)?'lock':'warn')
  $('site').title=url?(t.insecure?'No encrypted connection':connection(url))+'. Site permissions':'Search'
  downloadButton()
  const marked=isBookmarked(url)
- $('star').classList.toggle('on',marked);$('star').title=marked?'Remove bookmark (Ctrl+D)':'Bookmark this page (Ctrl+D)'
+ $('star').classList.toggle('on',marked);$('star').title=(marked?'Remove bookmark':'Bookmark this page')+' (Ctrl+'+state.keys.Bookmark+')'
  $('shield').title='Ad blocking: '+(t?.url&&state.paused.includes(host(t.url))?'off for this site':state.extension?'uBlock Origin extension':state.full?'full':'basic')
  pill.classList.toggle('on',!!url)
  if(document.activeElement!==address)address.value=pretty(url)
@@ -751,10 +784,20 @@ function sameStrip(tabs,flat){
   return item.tab===t&&item.pin===t.pin&&item.group===t.group
  })
 }
-function renderTabs(flat){
- const tabs=local()
- if(sameStrip(tabs,flat)){
-  for(const t of stripState.visible)updateRow(t)
+function renderTabs(flat,selection,fromStrip){
+ // Selection alone cannot reorder rows. Folded groups are an exception:
+ // they expose the selected tab even when the rest of the group is hidden.
+ const last=stripState
+ const stable=fromStrip&&selection&&last?.count===state.tabs.length&&
+    last.flat===flat&&last.space===state.space&&!last.folded&&
+    selection.every(t=>state.tabs[last.slots.get(t.id)]===t)
+ const tabs=stable?null:local()
+ if(stable||sameStrip(tabs,flat)){
+  if(selection){
+   const old=tabById(last.active)
+   if(old)updateRow(old)
+   for(const t of selection)updateRow(t)
+  }else for(const t of stripState.visible)updateRow(t)
   stripState.active=state.active
   return
  }
@@ -780,9 +823,12 @@ function renderTabs(flat){
  const rows=grouped(rest,order)
  if(flat)fill($('strip'),[...pins,...rows]);else{fill($('pins'),pins);fill($('tabs'),rows)}
  for(const [key,h] of heads)if(!h.isConnected)heads.delete(key)
- stripState={flat,space:state.space,active:state.active,order,visible,items:tabs.map(tab=>({tab,pin:tab.pin,group:tab.group}))}
+ const slots=new Map()
+ state.tabs.forEach((t,i)=>slots.set(t.id,i))
+ stripState={flat,space:state.space,active:state.active,order,visible,items:tabs.map(tab=>({tab,pin:tab.pin,group:tab.group})),
+  slots,count:state.tabs.length,folded:[...heads.values()].some(h=>h.fold)}
 }
-function render(){
+function render(selection,fromStrip){
  panes=panes.filter(id=>state.tabs.some(t=>t.id===id&&t.url&&(t.all||t.space===state.space)))
  if(panes.length<2){panes=[];delete state.splits[state.space]}
  else state.splits[state.space]=panes
@@ -818,7 +864,7 @@ function render(){
   lastSpaces=key
   $('dots').replaceChildren(...state.spaces.map(s=>{const b=btn('',()=>space(s),s===state.space?'on':'');b.append(node('i',''));b.title=s;b.setAttribute('aria-label','Workspace '+s);return b}),iconBtn('plus','New workspace',newSpace))
  }
- renderTabs(m==='horizontal')
+ renderTabs(m==='horizontal',selection,fromStrip)
  toolbar()
  if(!t?.url&&!t?.settings)home();else{clearTimeout(clockTimer);clockTimer=null}
  agentBar();layout();save();scheduleSleepCheck();scheduleThumbnails(visible)
@@ -857,13 +903,14 @@ function home(){
 function drop(id){if(recording?.id===id)cancelRecording();previousLayout=null;send('drop',{id});delete living.get(id)?.sleepRequest;living.delete(id)}
 function dismiss(){if(peek)drop(peek.id);peek=null;$('glance').hidden=true}
 function shut(){
+ if(storeRequest){send('store-cancel',storeRequest);storeRequest=null}
  stopTool()
- panel.hidden=true;anchor=null;showSites=null
+ panel.hidden=true;anchor=null;showSites=null;extensionView=null
  // Library rows and their handlers can hold whole histories after dismissal.
  if(panel.childElementCount)panel.replaceChildren()
  suggestions=[];selected=-1
 }
-function select(id){
+function select(id,fromStrip=false){
  const t=tabById(id)
  if(!t)return
  dismiss();shut();address.blur();reveal=false
@@ -874,7 +921,7 @@ function select(id){
  if(from&&!now.includes(from)&&from.audio&&state.mini!==false){from.mini=true;send('mini',{id:from.id,on:true})}
  for(const o of now){if(o.mini){o.mini=false;send('mini',{id:o.id,on:false})}o.sleep=false;delete o.sleepRequest}
  if(from&&from!==t)from.used=Date.now()
- render()
+ render(now,fromStrip)
  if(t.settings)showSettings()
  if(t.url)send('page',{id})
 }
@@ -890,7 +937,7 @@ function closeTab(id){
 }
 function removeTabs(gone){
  for(const t of gone){
-  if(t.agent){t.agent='';send('agent-stop')}
+  if(t.agent){agentTab=null;t.agent='';send('agent-stop')}
   if(t.url&&!privateMode){closed.unshift(savedTab(t));if(closed.length>20)closed.pop()}
   releaseTab(t)
  }
@@ -921,7 +968,7 @@ function focusAddress(){shut();layout();takeFocus();address.focus();address.sele
 function hide(){shut();render()}
 function show(kind,at,...items){
  stopTool()
- dismiss();panel.hidden=false;panel.dataset.kind=kind;anchor=at;showSites=null
+ dismiss();panel.hidden=false;panel.dataset.kind=kind;anchor=at;showSites=null;extensionView=null
  delete panel.dataset.suggest;delete panel.dataset.view
  panel.className=kind==='sheet'?'sheet':'scroll'
  panel.replaceChildren(...items)
@@ -1331,7 +1378,7 @@ function split(){
 }
 function splitMenu(){
  const room=base().length<4
- list(below($('split')),...(room?recent().map(t=>['plus',t.title||pretty(t.url),()=>addPane(t)]):[]),room&&['search','Another page',askPane],room&&'-',['move','Swap with next pane',()=>movePane(active())],['undo','Balance panes',()=>{delete state.dividers[state.space];render()}],['split','Close split view',split,state.keys.Split])
+ list(below($('split').hidden?$('menu'):$('split')),...(room?recent().map(t=>['plus',t.title||pretty(t.url),()=>addPane(t)]):[]),room&&['search','Another page',askPane],room&&'-',['move','Swap with next pane',()=>movePane(active())],['undo','Balance panes',()=>{delete state.dividers[state.space];render()}],['split','Close split view',split,state.keys.Split])
 }
 let sleepToken=0
 function hibernate(t,automatic=false){
@@ -1365,13 +1412,76 @@ const nav=op=>{
  send(op,{id:t.id})
 }
 // Use the visual order, including folded members so they remain reachable.
-const cycle=n=>{const tabs=stripState.order;select(tabs[(tabs.indexOf(active())+n+tabs.length)%tabs.length].id)}
+const cycle=n=>{const tabs=stripState.order;select(tabs[(tabs.indexOf(active())+n+tabs.length)%tabs.length].id,true)}
 const actions={New:()=>{if(active()?.url||active()?.settings)fresh();else focusAddress()},Close:()=>closeTab(state.active),Address:focusAddress,Bookmark:bookmark,History:()=>library('history'),Downloads:()=>library('downloads'),Open:()=>send('pick',{what:'page'}),Private:()=>send('private'),Compact:()=>{state.layout=state.layout==='compact'?'vertical':'compact';reveal=false;hide()},Split:split,Glance:()=>ask('Preview a page',s=>glance(urlFor(s)),'Search or enter address','Preview'),Reopen:reopen,Next:()=>cycle(1),Command:()=>{if(!panel.hidden&&panel.dataset.view==='command')hide();else commandBar()}}
 const arts={New:'plus',Close:'stop',Address:'search',Bookmark:'star',History:'clock',Downloads:'save',Private:'mask',Compact:'side',Split:'split',Glance:'peek',Reopen:'undo',Next:'move',Open:'folder'}
+const defaultTools=['Command','Split']
+const toolOptions={
+ Command:['search',labels.Command,actions.Command],Split:['split',labels.Split,actions.Split],
+ Downloads:['save',labels.Downloads,actions.Downloads],History:['clock',labels.History,actions.History],
+ Bookmarks:['books','Bookmarks',()=>library('bookmarks')],Settings:['gear','Settings',settings],
+ Extensions:['box','Chrome extensions',extensions],Private:['mask',labels.Private,actions.Private],
+ Reopen:['undo',labels.Reopen,reopen],New:['plus',labels.New,actions.New],
+ Tools:['gear','Browser tools',()=>browserTools()]
+}
+const toolButtons={Split:$('split'),Downloads:$('loads')}
+function pinnedTools(){
+ return [...new Set(state.toolbar??defaultTools)].filter(k=>Object.hasOwn(toolOptions,k)&&!(privateMode&&k==='Extensions'))
+}
+function applyToolbar(){
+ const pins=pinnedTools()
+ for(const [key,[art,label,run]] of Object.entries(toolOptions)){
+  const b=toolButtons[key]??=iconBtn(art,label,run,'icon')
+  b.hidden=true
+  b.title=label+(state.keys[key]?' (Ctrl+'+state.keys[key]+')':'')
+  b.setAttribute('aria-label',b.title)
+ }
+ for(const key of [...pins,...(pins.includes('Downloads')?[]:['Downloads'])])$('menu').before(toolButtons[key])
+ for(const [id,key] of [['toggle','Compact'],['library','History']]){
+  $(id).title=labels[key]+' (Ctrl+'+state.keys[key]+')'
+  $(id).setAttribute('aria-label',$(id).title)
+ }
+ downloadButton()
+}
+function fitToolbar(from){
+ const pins=pinnedTools(),live=$('loads').dataset.live==='yes'
+ if(live&&!pins.includes('Downloads'))pins.push('Downloads')
+ const limit=Math.max(0,Math.floor((innerWidth-from-192-220)/36))
+ const visible=pins.slice(0,limit)
+ if(limit&&live&&!visible.includes('Downloads'))visible[limit-1]='Downloads'
+ for(const [key,b] of Object.entries(toolButtons))b.hidden=!visible.includes(key)
+ return 192+36*visible.length
+}
+function customizeToolbar(){
+ const out=node('div','')
+ function update(next){
+  state.toolbar=next;applyToolbar();save();fill();layout()
+ }
+ function fill(){
+  const pins=pinnedTools()
+  out.replaceChildren()
+  for(const [i,key] of pins.entries()){
+   const [,title]=toolOptions[key]
+   const move=step=>{const next=pins.slice();next.splice(i,1);next.splice(i+step,0,key);update(next)}
+   const left=iconBtn('back','Move '+title+' left',()=>move(-1),'soft')
+   const right=iconBtn('forward','Move '+title+' right',()=>move(1),'soft')
+   left.disabled=!i;right.disabled=i===pins.length-1
+   out.append(setting(title,'',left,right,btn('Remove',()=>update(pins.filter(k=>k!==key)),'soft')))
+  }
+  out.append(node('h3','Available buttons'))
+  for(const [key,[art,title]] of Object.entries(toolOptions)){
+   if(pins.includes(key)||privateMode&&key==='Extensions')continue
+   out.append(setting(title,'',btn('Add',()=>update([...pins,key]),'soft',art)))
+  }
+ }
+ fill()
+ sheet('Customize toolbar',setting('Pinned buttons','Buttons on the right hide first in narrow windows. Active downloads appear automatically.',btn('Reset',()=>update([...defaultTools]),'soft')),out)
+}
 function commands(){
  const url=active().url
  return [...Object.keys(arts).map(k=>[arts[k],labels[k],actions[k],'Ctrl+'+state.keys[k]]),
- ['gear','Settings',settings],['star','Bookmarks',()=>library('bookmarks')],['archive','Archived tabs',()=>library('archive')],['copy','Saved passwords',logins],['lock','Site permissions',allSites],...toolCommands(),
+ ['gear','Settings',settings],['side','Customize toolbar',customizeToolbar],['gear','Keyboard shortcuts',shortcutSettings],
+ ...(!privateMode?[['box','Manage Chrome extensions',extensions]]:[]),['star','Bookmarks',()=>library('bookmarks')],['archive','Archived tabs',()=>library('archive')],['copy','Saved passwords',logins],['lock','Site permissions',allSites],...toolCommands(),
  ['robot','Tasks',showTasks],['clock','Agent activity',showLog],['bin','Clear browsing data',clearSheet],['box','New container tab',newContainer],['plus','New workspace',newSpace],['group','Group this tab',()=>newGroup(active())],
  ...(url?[['copy','Copy clean link',()=>copyLink(url)],['search','Find in page',find,'Ctrl+F'],['print','Print',print,'Ctrl+P'],['reader','Reader mode',reader],['record','Record a task',record],['plus','Build a task',()=>editTask()],['zap','Remove an element',zap],['pip','Picture in picture',()=>nav('pip')],['code','Developer tools',()=>nav('tools')],...(shown().length>1&&base().length<4?[['split','Add a page to the split',splitMenu]]:[]),['plus','Zoom in',()=>zoom(1)],['min','Zoom out',()=>zoom(-1)],...[1,1.25,1.5,2].map(n=>['play','Video speed '+n+'×',()=>rate(n)])]:[]),
  ...state.spaces.filter(s=>s!==state.space).map(s=>['side','Go to workspace '+s,()=>space(s)]),
@@ -1380,16 +1490,16 @@ function commands(){
 function commandBar(){
  send('agent-tasks')
  const find=node('input','','field bar-find'),out=node('div','','bar-list')
- find.placeholder='Search tabs, pages and commands';find.setAttribute('aria-label',find.placeholder)
+ find.placeholder='Search tabs, pages and commands · > for commands only';find.setAttribute('aria-label',find.placeholder)
  let rows=[],at=0
  const go=i=>{const run=rows[i]?.run;if(run){shut();layout();run()}}
  const mark=i=>{rows[at]?.classList.remove('primary');at=(i+rows.length)%rows.length;rows[at]?.classList.add('primary');rows[at]?.scrollIntoView({block:'nearest'})}
  const fill=()=>{
-  const q=find.value.trim().toLowerCase(),words=q.split(/\s+/),items=[],current=active()
+  const query=find.value.trim().toLowerCase(),only=query.startsWith('>'),q=only?query.slice(1).trim():query,words=q.split(/\s+/),items=[],current=active()
   const hit=text=>{if(!q)return true;const lower=text.toLowerCase();return words.every(w=>lower.includes(w))}
   const add=(front,text,hint,run)=>{const b=btn('',()=>go(rows.indexOf(b)));b.run=run;b.append(front,node('span',text,'grow'),node('span',hint,'dim'));items.push(b)}
   const tabs=[]
-  for(const t of state.tabs){
+  for(const t of only?[]:state.tabs){
    if(!t.url||t===current)continue
    const used=t.used||0
    if(tabs.length===5&&used<=(tabs[4].used||0))continue
@@ -1397,20 +1507,22 @@ function commandBar(){
    insertRecent(tabs,t,5)
   }
   for(const t of tabs)add(favicon(t.url),t.title||pretty(t.url),t.space===state.space?'Tab':'Tab in '+t.space,()=>select(t.id))
-  for(const [art,text,run,hint] of commands().filter(c=>hit(c[1])).slice(0,q?7:6))add(icon(art),text,hint||'',run)
-  if(q){
+  for(const [art,text,run,hint] of commands().filter(c=>hit(c[1])).slice(0,only?undefined:q?7:6))add(icon(art),text,hint||'',run)
+  if(q&&!only){
    for(const [title,url] of matches(q,tabs.map(t=>t.url)))add(favicon(url),title,host(url),()=>fresh(url))
    const url=urlFor(find.value);add(icon('search'),find.value.trim(),url.startsWith((engines[state.engine]||engines.ddg)[1])?'Search':'Open',()=>fresh(url))
   }
-  rows=items;out.replaceChildren(...items);at=0;mark(0);layout()
+  rows=items;out.replaceChildren(...items);at=0
+  if(rows.length)mark(0);else out.append(node('p','No matching commands','empty'))
+  layout()
  }
  find.oninput=fill
  find.onkeydown=e=>{
   if(e.isComposing)return
-  if(/^Arrow(Up|Down)$/.test(e.key)){e.preventDefault();mark(at+(e.key==='ArrowDown'?1:-1))}
+  if(rows.length&&/^Arrow(Up|Down)$/.test(e.key)){e.preventDefault();mark(at+(e.key==='ArrowDown'?1:-1))}
   if(e.key==='Enter'){e.preventDefault();go(at)}
  }
- show('ask',[(innerWidth-Math.min(560,innerWidth-24))/2,Math.max(60,innerHeight*.14)],find,out);panel.dataset.view='command';fill();find.focus()
+ show('ask',[(innerWidth-Math.min(560,innerWidth-24))/2,Math.max(60,innerHeight*.14)],find,out);panel.dataset.view='command';panel.setAttribute('aria-label','Command palette');fill();find.focus()
 }
 const onPage=()=>{const t=active();if(t.url&&living.has(t.id)&&!t.crashed&&!t.insecure)return t;toast('Open a web page first')}
 const find=()=>{if(onPage())nav('find')},print=()=>{if(onPage())nav('print')}
@@ -1538,8 +1650,9 @@ const nextRate=step=>rate(rates[Math.max(0,Math.min(rates.length-1,rates.indexOf
 // Agent in this window
 const sendAgents=()=>send('agents',{on:!!state.agents,sites:state.agentSites})
 let asked
+let agentTab
 function agentBar(){
- const e=$('agent'),t=state.tabs.find(t=>t.agent)
+ const e=$('agent'),t=agentTab?.agent&&agentTab
  if(asked){
   const h=asked,answer=(allow,always)=>{asked=null;if(always&&!state.agentSites.includes(h)){state.agentSites.push(h);save();sendAgents()}send('agent-answer',{host:h,allow});agentBar()}
   e.replaceChildren(icon('robot'),node('span','Let the agent use '+h+' with your sign-ins?','grow'),btn('Not now',()=>answer(false),'soft'),btn('Always',()=>answer(true,true),'soft'),btn('Allow once',()=>answer(true),'solid'))
@@ -1561,12 +1674,12 @@ function agentEvent(v){
  if(v.tab){
   const id=++next,made={id,url:'',title:'Agent',container:'default',space:state.space,pin:false,used:Date.now(),agent:'on'}
   if(t)delete t.agent
-  state.tabs.push(made);living.set(id,made);send('agent-tab',{id})
+  agentTab=made;state.tabs.push(made);living.set(id,made);send('agent-tab',{id})
   if(v.show)select(id)
  }
  if('handover' in v&&t){t.agent='paused';t.ask=v.handover?.trim().replace(/([^.!?])$/,'$1.')||'Your turn.'}
  if(v.show&&t&&!v.tab)select(t.id)
- if(v.done){asked=null;for(const o of state.tabs)if(o.agent){delete o.agent;delete o.note;delete o.ask;if(!o.url&&o!==active())closeTab(o.id)}}
+ if(v.done){agentTab=null;asked=null;for(const o of state.tabs)if(o.agent){delete o.agent;delete o.note;delete o.ask;if(!o.url&&o!==active())closeTab(o.id)}}
  render()
 }
 // Blanks such as {{Date}} are asked for before each run.
@@ -1657,7 +1770,7 @@ function saveTask(){
  if(!draft.name.trim()){toast('Give the task a name');panel.querySelector('.body input').focus();return}
  send('agent-edit',draft)
 }
-function protect(on){state.extension=on;state.site||=on;save();send('consent',{enabled:on});restartPages()}
+function protect(on){state.extension=on;save();send('consent',{enabled:on});restartPages()}
 function blockFully(on){state.full=on;sendPrefs();save();restartPages();refreshLists()}
 function pauseSite(t,off){
  const h=host(t.url);state.paused=state.paused.filter(s=>s!==h);if(off)state.paused.push(h)
@@ -1693,6 +1806,74 @@ function siteInfo(){
  const note=node('p',connection(t.url)+'.','dim');note.style.padding='0 10px'
  const fill=()=>{if(!isFile(t.url))out.replaceChildren(...(state.extension?[]:[setting('Ad blocking','Switch it off if this site does not work.',choice([[false,'Off'],[true,'On']],!state.paused.includes(host(t.url)),on=>pauseSite(t,!on)))]),...[2,1,3,4,9,6,7].map(k=>setting(kinds[k],'',permission(k,origin))),...(state.hidden[host(t.url)]?[setting('Removed elements','',btn(`Show ${state.hidden[host(t.url)].length} again`,()=>{delete state.hidden[host(t.url)];sendHidden();save();fill()},'soft'))]:[]));layout()}
  show('ask',below(pill),h,note,out);showSites=fill;fill();send('sites',{id:engage().id})
+}
+function storeId(url){
+ try{
+  const u=new URL(url)
+  if(u.origin==='https://chromewebstore.google.com')return u.pathname.match(/^\/detail\/(?:[^/]+\/)?([a-p]{32})\/?$/)?.[1]
+ }catch{}
+}
+let storeRequest
+$('storeInstall').onclick=()=>{
+ const {id,url,container}=active(),extensionId=storeId(url)
+ if(!extensionId||privateMode)return
+ requestStore(id,container,extensionId)
+}
+function requestStore(id,container,extensionId){
+ storeRequest={id,container,extensionId,major:Number(navigator.userAgent.match(/Chrome\/(\d+)/)?.[1])}
+ sheet('Chrome Web Store',node('p','Downloading and verifying the extension…'),btn('Cancel',hide,'soft'))
+ panel.dataset.view='store'
+ send('store-download',storeRequest)
+}
+function reviewStore(id,key,info){
+ const req=storeRequest
+ if(!req||req.id!==id||req.extensionId!==key||active()?.id!==id||panel.hidden||panel.dataset.view!=='store'){
+  send('store-cancel',{id,extensionId:key});return
+ }
+ if(info.error){sheet('Cannot install extension',node('p',info.error),btn('Close',hide,'soft'));return}
+ const access=node('div','')
+ access.style.cssText='max-height:210px;overflow:auto;overflow-wrap:anywhere'
+ for(const permission of info.permissions)access.append(node('p',(info.added?.includes(permission)?'New · ':'')+(permission==='<all_urls>'?'Read and change data on all sites':permission)))
+ if(!info.permissions.length)access.append(node('p','No site access or permissions requested.'))
+ const install=()=>{storeRequest=null;hide();send('store-install',req)}
+ sheet(info.updating?'Update extension?':'Add extension?',setting(info.name,'Version '+info.version+' · '+key),node('h3','Requested access'),access,
+  setting('WebView2 · '+req.container,'Only install extensions you trust. Enabled extensions update automatically. Some Chrome features are unavailable.',btn('Cancel',hide,'soft'),btn(info.updating?'Update':'Install',install,'solid')))
+ panel.dataset.view='store'
+}
+let extensionView
+function extensions(){
+ const {id,container}=engage(),out=node('div','Loading extensions…')
+ const request=(args={})=>{
+  engage()
+  send('extensions',{id,container,...args})
+ }
+ const add=btn('Add extension…',()=>{
+  engage()
+  send('pick',{what:'extension',id,container})
+ },'solid')
+ sheet('Chrome extensions',setting('Chrome Web Store','Select Install in the address bar on a listing. Enabled store extensions update daily. New permissions require approval.',btn('Browse store',()=>{hide();fresh('https://chromewebstore.google.com/category/extensions')},'solid')),
+ setting('Unpacked extensions','Choose manifest.json in an unpacked extension folder. Keep the folder in place. Only add extensions you trust with your browsing data.',add),
+ node('p','Applies to WebView2 in this container. Some Chrome APIs and toolbar buttons are unavailable.'),out)
+ extensionView=(tab,result)=>{
+  if(tab!==id||!out.isConnected)return
+  if(result.error){toast(result.error);if(!out.children.length)out.textContent=result.error;return}
+  if(result.changed){toast(result.changed);request();return}
+  out.replaceChildren()
+  if(!result.rows.length)out.append(node('p','No extensions added.','empty'))
+  for(const ext of result.rows){
+   const extensionId=ext.id
+   const remove=btn('Remove',()=>{
+    const cancel=btn('Cancel',()=>request(),'soft')
+    item.replaceChildren(node('div','Remove '+ext.name+' and its data?'),cancel,btn('Remove',()=>request({extensionId,remove:true}),'solid'))
+    layout()
+   },'soft')
+   const review=btn('Review update',()=>requestStore(engage().id,container,extensionId),'soft')
+   const item=setting(ext.name,ext.version?'Version '+ext.version+' · '+ext.id:ext.id,...(ext.review&&ext.enabled?[review]:[]),choice([[false,'Off'],[true,'On']],ext.enabled,enable=>request({extensionId,enable})),remove)
+   out.append(item)
+  }
+  layout()
+ }
+ request()
 }
 function allSites(){
  const out=node('div','')
@@ -1768,20 +1949,30 @@ function settings(){
  select(tab.id)
  takeFocus()
 }
+function shortcutSettings(){
+ settings()
+ $('preferences').querySelector('nav button:last-child').click()
+}
 function showSettings(){
  send('about')
  const pick=(options,now,fn,label)=>{const e=node('select','','field');e.setAttribute('aria-label',label);e.append(...options.map(([v,t])=>new Option(t,v,false,String(v)===String(now))));e.onchange=()=>{fn(e.value);save()};return e}
  const prefs=k=>v=>{state[k]=v;sendPrefs();save()},onOff=[[false,'Off'],[true,'On']]
  const keys=Object.entries(state.keys).map(([name,value])=>{
   const e=node('input','','field');e.value='Ctrl+'+value;e.readOnly=true;e.style.width='130px';e.setAttribute('aria-label',labels[name]+' shortcut')
-  e.onfocus=()=>{e.value='Press keys…'};e.onblur=()=>{e.value='Ctrl+'+state.keys[name]}
+  e.onfocus=()=>{e.value='Press keys…'}
+  e.onblur=()=>{e.value='Ctrl+'+state.keys[name]}
   e.onkeydown=ev=>{
-   if(ev.key==='Tab'||ev.key==='Escape')return
+   if(ev.key==='Tab')return
+   if(ev.key==='Escape'){ev.stopPropagation();e.blur();return}
    ev.preventDefault();ev.stopPropagation()
-   if(!ev.ctrlKey||ev.altKey||!/^Key[A-Z]$/.test(ev.code))return
-   const key=(ev.shiftKey?'Shift+':'')+ev.code[3],taken=Object.keys(state.keys).find(k=>state.keys[k]===key&&k!==name)
+   if(!ev.ctrlKey||ev.altKey||ev.metaKey||!/^Key[A-Z]$/.test(ev.code))return
+   e.captureShortcut((ev.shiftKey?'Shift+':'')+ev.code[3])
+  }
+  e.captureShortcut=key=>{
+   const taken=Object.keys(state.keys).find(k=>state.keys[k]===key&&k!==name)
+   if(['F','P','R','C','V','X','A','Z','Y'].includes(key)){toast('Ctrl+'+key+' is reserved for browsing or editing');return}
    if(taken){toast(`Ctrl+${key} is already used for “${labels[taken]}”`);return}
-   state.keys[name]=key;sendKeys();save();e.blur()
+   state.keys[name]=key;sendKeys();e.blur();applyToolbar();toolbar();save()
   }
   return setting(labels[name],'',e)
  })
@@ -1798,11 +1989,13 @@ function showSettings(){
  setting('Page corners','',choice([[0,'Square'],[10,'Rounded'],[18,'Soft']],state.corner,later(v=>state.corner=v))),
  setting('Tab shape','',choice([[2,'Straight'],[9,'Rounded'],[24,'Pill']],state.tabRadius,later(v=>state.tabRadius=v))),
  setting('Browser text size','Website zoom stays the same.',choice([[12,'Small'],[13,'Default'],[15,'Large']],state.uiSize,later(v=>state.uiSize=v))),
+ setting('Toolbar','Choose and reorder buttons beside the address bar.',btn('Customize',customizeToolbar,'soft')),
  setting('Address bar width','Fits the available toolbar space.',choice([[460,'Short'],[620,'Default'],[900,'Long']],state.addressWidth,later(v=>state.addressWidth=v))),
  node('h3','Search and tabs'),
  setting('Memory saver','Adaptive sleep and sites to keep awake.',toolButton('Configure',memorySettings)),
  setting('Browser tools','Processes, snapshots, blocking and site preferences.',toolButton('Open',browserTools)),
  setting('Search engine','',pick(Object.entries(engines).map(([k,v])=>[k,v[0]]),state.engine,v=>state.engine=v,'Search engine')),
+ ...(privateMode?[]:[setting('Chrome extensions','Install from the Chrome Web Store or add unpacked extensions for WebView2 in this container.',btn('Manage',extensions,'soft'))]),
  ...(privateMode?[]:[setting('Debug log','Keeps load times and the names of the sites you open in a file on this PC, to find what needs fixing. Nothing is sent anywhere. Private windows are never recorded, and clearing your history deletes it.',btn('Show file',()=>send('debug-file'),'soft'),choice(onOff,state.debug!==false,prefs('debug')))]),
  setting('Put unused tabs to sleep','Frees memory. Sleeping tabs return to your scroll and media position when possible. Tabs holding text you typed stay awake.',pick([[5,'After 5 minutes'],[15,'After 15 minutes'],[30,'After 30 minutes'],[60,'After 1 hour'],[1440,'After 1 day']],state.minutes,v=>state.minutes=+v,'Sleep after')),
  setting('Archive unused tabs','Moves sleeping tabs you have not opened for a while to Library → Archive. Pinned tabs stay.',pick([[0,'Never'],[7,'After 1 week'],[14,'After 2 weeks'],[30,'After 1 month']],state.archiveDays,v=>state.archiveDays=+v,'Archive after')),
@@ -1810,10 +2003,12 @@ function showSettings(){
  node('h3','Default browser and updates'),...aboutRows(),
  setting('Check for updates automatically','Asks GitHub shortly after launch and once a day. Nothing installs until you choose Update. Filter lists refresh daily from their publishers.',choice([[false,'Off'],[true,'On']],state.updates!==false,v=>{state.updates=v;save()})),
  node('h3','Privacy and security'),
+ setting('Anti-fingerprinting','WebView2 · Standard limits CPU, memory and graphics details. Strict also blocks canvas and audio readback, which can break editors and games. Changing this reloads tabs.',pick([['off','Off'],['standard','Standard'],['strict','Strict']],state.fingerprint??'standard',v=>{prefs('fingerprint')(v);restartPages()},'Anti-fingerprinting')),
  setting('Warn about dangerous sites and downloads','Microsoft SmartScreen checks addresses and files for phishing and malware. It sends some of them to Microsoft.',choice(onOff,state.smartscreen!==false,prefs('smartscreen'))),
+ setting('Auto-reject cookie banners and newsletter popups','Rejects optional cookies and dismisses newsletter prompts when a clear choice is available. Switching reloads your tabs.',choice(onOff,state.autoReject!==false,on=>{if(on!==(state.autoReject!==false)){prefs('autoReject')(on);restartPages()}})),
  setting('Site permissions','Camera, microphone, location, notifications and sound, per site.',btn('Review',allSites,'soft')),
  ...(state.extension?[]:[setting('Full ad blocking','Uses the same filter lists as uBlock Origin, also inside pages and videos, and refreshes them once a day. Off leaves basic blocking of ads and trackers. Switching reloads your tabs.',choice(onOff,state.full,blockFully))]),
- setting('uBlock Origin extension','Blocks with the original extension instead, for its own dashboard and custom rules. Pages load slower. Switching reloads your tabs'+(state.site?'.':' and signs you out of sites.'),choice([[false,'Off'],[true,'On']],!!state.extension,protect)),
+ setting('uBlock Origin extension','Blocks with the original extension instead, for its own dashboard and custom rules. Pages load slower. Switching reloads your tabs.',choice([[false,'Off'],[true,'On']],!!state.extension,protect)),
  ...(state.extension?[setting('uBlock Origin dashboard','Filter lists, rules and trusted sites for WebView2.',btn('Open',()=>{
   if(active().settings){fresh('about:blank');active().dashboard=true;return}
   if(!active().ubo){toast('Open a page first');return}hide();nav('ubo')
@@ -1833,7 +2028,8 @@ function showSettings(){
  node('h3','Import and export'),
  setting('Bookmarks and history','Reads the profile of another browser on this PC.',importRow()),
  setting('Bookmark file','The HTML file that every browser can export and import.',btn('Import…',()=>send('pick',{what:'bookmarks'}),'soft'),btn('Export…',()=>send('pick',{what:'export',html:exportBookmarks()}),'soft')),
- node('h3','Keyboard shortcuts'),...keys]
+ node('h3','Keyboard shortcuts'),
+ setting('Change a shortcut','Select a field, then press Ctrl with a letter. Shift is optional. Escape cancels.',btn('Reset all',()=>{state.keys={...defaults};sendKeys();applyToolbar();toolbar();save();showSettings()},'soft')),...keys]
  const page=$('preferences'),grid=node('div','','settingsGrid'),nav=node('nav',''),content=node('div','')
  nav.append(node('h1','Settings'))
  let section
@@ -1863,11 +2059,11 @@ function menu(){
  const k=state.keys,z=node('div','','zoom'),url=active().url
  z.append(node('span','Zoom','grow'),iconBtn('min','Zoom out',()=>zoom(-1)),btn(Math.round((state.zoom[zoomKey(active())]||1)*100)+'%',()=>zoom(0),'now'),iconBtn('plus','Zoom in',()=>zoom(1)))
  const v=node('div','','zoom');v.append(node('span','Video speed','grow'),iconBtn('min','Slower',()=>nextRate(-1)),btn(siteRate(active())+'×',()=>rate(1),'pace'),iconBtn('plus','Faster',()=>nextRate(1)));v.children[2].style.width='56px';v.children[2].title='Reset speed for this site';v.title='Speed is remembered for this site'
- list(at,['search','Command bar',actions.Command,k.Command],['gear','Browser tools',browserTools],'-',['plus','New tab',actions.New,k.New],['box','New container tab',newContainer],['mask','New private window',actions.Private,k.Private],['undo','Reopen closed tab',reopen,k.Reopen],['folder','Open file',actions.Open,k.Open],'-',url&&['copy','Copy clean link',()=>copyLink(url)],url&&['search','Find in page',find,'F'],url&&['print','Print',print,'P'],url&&['reader','Reader mode',reader],url&&'-',url&&z,url&&v,url&&'-',
+ list(at,['search','Command bar',actions.Command,k.Command],['side','Customize toolbar',customizeToolbar],!privateMode&&['box','Chrome extensions',extensions],['gear','Browser tools',browserTools],'-',['plus','New tab',actions.New,k.New],['box','New container tab',newContainer],['mask','New private window',actions.Private,k.Private],['undo','Reopen closed tab',reopen,k.Reopen],['folder','Open file',actions.Open,k.Open],'-',url&&['copy','Copy clean link',()=>copyLink(url)],url&&['search','Find in page',find,'F'],url&&['print','Print',print,'P'],url&&['reader','Reader mode',reader],url&&'-',url&&z,url&&v,url&&'-',
  ['split',shown().length>1?'Close split view':'Split view',split,k.Split],shown().length>1&&base().length<4&&['plus','Add a page to the split',splitMenu],['peek','Preview a page',actions.Glance,k.Glance],['pip','Picture in picture',()=>{if(living.has(state.active))nav('pip')}],url&&['zap','Remove an element',zap],['side',state.layout==='compact'?'Show sidebar':'Hide sidebar',actions.Compact,k.Compact],'-',
  ['star','Bookmarks',()=>library('bookmarks')],['clock','History',actions.History,k.History],['save','Downloads',actions.Downloads,k.Downloads],['robot','Tasks',showTasks],'-',url&&['code','Developer tools',()=>nav('tools')],['gear','Settings',settings])
 }
-const sendPrefs=()=>send('prefs',{smartscreen:state.smartscreen,passwords:state.passwords,encrypt:state.encrypt,full:state.full,debug:state.debug})
+const sendPrefs=()=>send('prefs',{major:Number(navigator.userAgent.match(/Chrome\/(\d+)/)?.[1]),fingerprint:state.fingerprint??'standard',autoReject:state.autoReject!==false,smartscreen:state.smartscreen,passwords:state.passwords,encrypt:state.encrypt,full:state.full,debug:state.debug})
 const sendPaused=()=>send('pause',{sites:state.paused})
 const sendKeys=()=>send('keys',{keys:[...Object.values(state.keys),...fixed]})
 for(const [id,art] of Object.entries({toggle:'side',back:'back',forward:'forward',split:'split',menu:'menu',loads:'save',min:'min',max:'max',close:'stop',library:'books',settings:'gear',shield:'shield',star:'star',dismiss:'stop'})){paint($(id),art);if($(id).title)$(id).setAttribute('aria-label',$(id).title)}
@@ -1940,7 +2136,7 @@ function releasePrepared(){
 function expirePrepared(id,delay=8000){
  clearTimeout(expireTimer)
  if(state.extension)return // uBO takes seconds to restart, so keep it loaded
- expireTimer=setTimeout(()=>{if(warmId===id)releasePrepared()},delay)
+ expireTimer=setTimeout(()=>{if(warmId===id){if((extensionView||storeRequest)&&!panel.hidden)expirePrepared(id,30000);else releasePrepared()}},delay)
 }
 function prepareBlank(now=false){
  const t=active()
@@ -2098,6 +2294,12 @@ window.receive=([type,i,value,flag,extra,site])=>{
  if(type==='web-exited'){failedPages(i);return}
  if(type==='init'){
  sessionSeq=0;sessionFields.clear()
+ if(i&&typeof i==='object'&&!Array.isArray(i)&&!value){
+  // The host keeps the original collections. Send only edits since restore.
+  sessionSeq=1
+  for(const key of ['history','bookmarks'])if(Array.isArray(i[key]))sessionFields.set(key,i[key].map(row=>row.slice()))
+  if(i.icons)sessionFields.set('icons',{...i.icons})
+ }
  if(i)state={...state,...i,keys:{...defaults,...i.keys}}
  state.splits=Object.assign(Object.create(null),state.splits)
  state.speeds=Object.assign(Object.create(null),state.speeds)
@@ -2116,7 +2318,7 @@ window.receive=([type,i,value,flag,extra,site])=>{
  for(const t of state.tabs){t.ubo=false;if(t.pin)delete t.group}
  privateMode=value
  next=Math.max(0,...state.tabs.map(t=>t.id))
- sendKeys();send('profiles')
+ applyToolbar();sendKeys();send('profiles')
  if(!active())fresh();else select(state.active)
  if(extra)active().url||active().settings?fresh(extra):open(extra)
  prepareBlank(true)
@@ -2143,10 +2345,12 @@ window.receive=([type,i,value,flag,extra,site])=>{
  if(type==='window'){paint($('max'),i?'restore':'max');$('max').title=i?'Restore':'Maximize';return}
  if(type==='profiles'){profiles=i;$('preferences').querySelector('[data-profiles]')?.replaceWith(importRow());layout();return}
  if(type==='key'){
+  // Already assigned keys arrive through the native accelerator handler.
+  if(document.activeElement?.captureShortcut&&/^(Shift\+)?[A-Z]$/.test(i)){document.activeElement.captureShortcut(i);return}
   if((i==='F'||i==='P')&&!Object.values(state.keys).includes(i)){if(i==='F')find();else print();return}
   if(i==='F11'){full=!full;send('fullscreen',{on:full});layout();scheduleThumbnails(shown());return}
   if(/^(Shift\+)?\+$|^[-0]$/.test(i)){zoom(i==='-'?-1:i==='0'?0:1);return}
-  if(/^\d$/.test(i)){const tabs=stripState.order,t=i==='9'?tabs.at(-1):tabs[i-1];if(t)select(t.id);return}
+  if(/^\d$/.test(i)){const tabs=stripState.order,t=i==='9'?tabs.at(-1):tabs[i-1];if(t)select(t.id,true);return}
   if(/Tab$/.test(i)){cycle(i==='Tab'?1:-1);return}
   const name=Object.keys(state.keys).find(k=>state.keys[k]===i);actions[name]?.();return
  }
@@ -2160,6 +2364,13 @@ window.receive=([type,i,value,flag,extra,site])=>{
  if(type==='imported'){toast(`Added ${i} passwords`+(value?`. ${value} were already saved`:'')+(flag?`. ${flag} entries are not for websites`:''),'View',logins);return}
  if(type==='logins'){if(!panel.hidden&&panel.dataset.view==='logins')showLogins(i);return}
  if(type==='copied'){toast('Password copied');return}
+ if(type==='store'){reviewStore(i,value,flag);return}
+ if(type==='extensions'){
+  if(i===0&&value.error)toast(value.error)
+  else if(extensionView)extensionView(i,value)
+  else if(value.error||value.changed)toast(value.error||value.changed)
+  return
+ }
  if(type==='sites'){sites=i;showSites?.();return}
  if(type==='transfer'){transfer(i);return}
  if(type==='close'){leave(()=>{flush();send('exit')});return}
@@ -2200,7 +2411,9 @@ window.receive=([type,i,value,flag,extra,site])=>{
   if('full' in value){if(t===active()){full=value.full;send('fullscreen',{on:full});layout();scheduleThumbnails(shown())}return}
   if(value.icon){
    const h=host(t.url);if(!h)return
-   delete state.icons[h];state.icons[h]='data:image/png;base64,'+btoa(String.fromCharCode(...value.icon))
+   const data='data:image/png;base64,'+(typeof value.icon==='string'?value.icon:btoa(String.fromCharCode(...value.icon)))
+   if(state.icons[h]===data)return
+   delete state.icons[h];state.icons[h]=data
    const evicted=Object.keys(state.icons).slice(0,-300)
    for(const old of evicted)delete state.icons[old]
    if(homeSites.some(([site])=>site===h||evicted.includes(site))){
@@ -2259,6 +2472,7 @@ window.receive=([type,i,value,flag,extra,site])=>{
  }
  if(type==='loaded'){
  if(/^(https?|file):\/\//i.test(value)){
+  if(living.get(i)===t)t.loadedView=true
   t.url=value;visited(t)
   const speed=state.speeds[host(value)]
   t.rate=1
@@ -2274,6 +2488,7 @@ window.receive=([type,i,value,flag,extra,site])=>{
 }
 const autoCheck=()=>{if(!privateMode&&state.updates!==false&&!update.busy&&!update.version)checkUpdates()}
 setTimeout(autoCheck,10000);setInterval(autoCheck,864e5)
+setInterval(()=>{if(!privateMode)send('store-check')},36e5)
 setTimeout(refreshLists,15000);setInterval(refreshLists,36e5)
 // The choice happens in Windows Settings, so look again on return.
 onfocus=()=>{if(aboutOpen())send('about')}

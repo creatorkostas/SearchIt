@@ -1,16 +1,22 @@
 [package]
 name = "searchit"
-version = "0.2.3"
+version = "0.2.4"
 edition = "2024"
 # Updates come from the releases of this repository.
 repository = "https://github.com/creatorkostas/SearchIt"
 
 [dependencies]
 adblock = { version = "=0.13.10", default-features = false, features = ["css-validation", "embedded-domain-resolver", "full-regex-handling"] }
+base64 = "0.22"
+indexmap = { version = "2", features = ["serde"] }
+prost = "0.14"
+ring = "0.17"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
+spki = "0.7"
 tao = "0.38.0"
+tempfile = "3"
 tiktoken-rs = "0.12.1"
 url = "2.5.9"
 webview2-com = "0.39.1"
@@ -18,6 +24,7 @@ windows = { version = "0.62.2", features = ["Security_Credentials_UI", "Win32_Se
 windows-core = "0.62"
 windows-future = "0.3"
 wry = { version = "0.58.2", default-features = false }
+zip = { version = "4.6", default-features = false, features = ["deflate"] }
 
 [build-dependencies]
 winresource = "0.1"
