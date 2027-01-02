@@ -10,7 +10,7 @@ const stamp=Date.now()
 const profile=ubo=>`PerfReturn${stamp}${ubo?'On':'Off'}`
 const args=ubo=>['--profile',profile(ubo),ubo?'--ubo':'--no-ubo']
 async function visit(ubo){
- rmSync(join(process.env.LOCALAPPDATA,'SearchIt','Desktop-'+profile(ubo),'session.json'),{force:true})
+ for(const end of ['','-wal','-shm'])rmSync(join(process.env.LOCALAPPDATA,'SearchIt','Desktop-'+profile(ubo),'session.db'+end),{force:true})
  const child=spawn(exe,['--desktop-youtube',...args(ubo)],{stdio:['ignore','pipe','inherit']})
  let out=''
  child.stdout.on('data',s=>out+=s)

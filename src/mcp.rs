@@ -38,6 +38,8 @@ pub enum Event {
     Step(u64, Value),
     /// Newer filter lists are ready.
     Lists,
+    /// Blocking was switched on or off for the site in this tab.
+    Paused(u64),
     Launch,
     Update(Value),
     Picked(Value, std::path::PathBuf),

@@ -57,6 +57,8 @@ const TRUSTED: PermissionMask = PermissionMask::from_bits(1);
 const FULL: &str = "filters-full.bin";
 const POPUPS: &str = "filters-popups.bin";
 const THREATS: &str = "filters-threats.bin";
+/// The same rules for blocking inside Edge.
+const EDGE: &str = "filters-edge.json";
 const BASIC: &str = "filters-1.77.4.bin";
 
 pub struct Engines {
@@ -66,6 +68,8 @@ pub struct Engines {
     pub popups: Option<Engine>,
     /// Sorted hashes of dangerous addresses. As ordinary rules they would take half of the memory.
     threats: Vec<u64>,
+    /// The file with the rules for Edge. Lists from before 0.2.6 have none.
+    pub edge: Option<PathBuf>,
 }
 pub const HOSTS: &str = include_str!("hosts.txt");
 
@@ -119,13 +123,6 @@ impl Engines {
             names(1),
             exceptions
         )))
-    }
-    pub fn cosmetics(&self, url: &str, seen: Option<&str>) -> Option<Value> {
-        if let Some(seen) = seen {
-            let found = self.main.url_cosmetic_resources(url);
-            return self.selectors(seen, &found.exceptions);
-        }
-        Some(self.page_rules(url).0)
     }
 
     /// Keep the exceptions from the same lookup for subsequent selector batches.
@@ -212,11 +209,23 @@ fn all(dir: &Path) -> Option<Engines> {
     if !rest.is_empty() {
         return None;
     }
+    // The two engines are the slow part of the first page, so read them side by side.
+    let (main, popups) = std::thread::scope(|s| {
+        let popups = s.spawn(|| read(&dir.join(POPUPS)));
+        (read(&dir.join(FULL)), popups.join().ok().flatten())
+    });
     Some(Engines {
-        main: read(&dir.join(FULL))?,
-        popups: Some(read(&dir.join(POPUPS))?),
+        main: main?,
+        popups: Some(popups?),
         threats: threats.iter().map(|b| u64::from_le_bytes(*b)).collect(),
+        edge: Some(dir.join(EDGE)).filter(|f| f.is_file()),
     })
+}
+pub fn resources() -> Vec<Resource> {
+    beside_exe()
+        .and_then(|root| fs::read(root.join("ubo-resources.json")).ok())
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
 }
 pub fn load(full: bool) -> Option<Engines> {
     let root = beside_exe()?;
@@ -233,11 +242,13 @@ pub fn load(full: bool) -> Option<Engines> {
             main,
             popups: None,
             threats: vec![],
+            edge: None,
         });
     }
     let mut engines = updated()
         .and_then(|dir| all(&dir))
-        .or_else(|| all(&root))
+        // Files from before the rules for Edge are compiled again.
+        .or_else(|| all(&root).filter(|e| e.edge.is_some()))
         .or_else(|| {
             let lists = LISTS
                 .iter()
@@ -246,15 +257,12 @@ pub fn load(full: bool) -> Option<Engines> {
             let _ = save(&root, &compile(lists));
             all(&root)
         })?;
-    if let Ok(bytes) = fs::read(root.join("ubo-resources.json")) {
-        let resources = serde_json::from_slice::<Vec<Resource>>(&bytes);
-        engines.main.use_resources(resources.unwrap_or_default());
-    }
+    engines.main.use_resources(resources());
     Some(engines)
 }
-fn compile(lists: Vec<String>) -> [Vec<u8>; 3] {
+fn compile(lists: Vec<String>) -> [Vec<u8>; 4] {
     let (mut main, mut popups) = (FilterSet::default(), FilterSet::default());
-    let mut threats = vec![];
+    let (mut threats, mut edge) = (vec![], vec![]);
     for (i, text) in lists.into_iter().enumerate() {
         let mut options = ParseOptions::default();
         if i < 5 {
@@ -262,6 +270,8 @@ fn compile(lists: Vec<String>) -> [Vec<u8>; 3] {
         }
         if i == 8 {
             options.format = FilterFormat::Hosts;
+            let hosts = text.lines().filter_map(|l| l.split('#').next()?.split_whitespace().nth(1));
+            edge.push(hosts.map(|h| format!("||{h}^\n")).collect());
             main.add_filter_list(text, options);
             continue;
         }
@@ -280,21 +290,28 @@ fn compile(lists: Vec<String>) -> [Vec<u8>; 3] {
             text = others;
         }
         let (rules, windows) = translate(&text);
+        edge.push(rules.clone());
         main.add_filter_list(rules, options);
         popups.add_filter_list(windows, options);
     }
     threats.sort_unstable();
-    let [main, popups] = [main, popups].map(|set| Engine::new_with_filter_set(set).serialize());
+    let [main, popups] = [main, popups].map(Engine::new_with_filter_set);
     [
-        main,
-        popups,
+        main.serialize(),
+        popups.serialize(),
         threats.iter().flat_map(|h| h.to_le_bytes()).collect(),
+        crate::edge::rules(&edge, &main, &resources()),
     ]
 }
-fn save(dir: &Path, [main, popups, threats]: &[Vec<u8>; 3]) -> std::io::Result<()> {
+fn save(dir: &Path, [main, popups, threats, edge]: &[Vec<u8>; 4]) -> std::io::Result<()> {
     fs::create_dir_all(dir)?;
     // Another window may read these files right now.
-    for (name, bytes) in [(FULL, main), (POPUPS, popups), (THREATS, threats)] {
+    for (name, bytes) in [
+        (EDGE, edge),
+        (FULL, main),
+        (POPUPS, popups),
+        (THREATS, threats),
+    ] {
         let temp = dir.join(format!("{name}.{}", std::process::id()));
         fs::write(&temp, bytes)?;
         fs::rename(temp, dir.join(name))?;
@@ -304,7 +321,7 @@ fn save(dir: &Path, [main, popups, threats]: &[Vec<u8>; 3]) -> std::io::Result<(
 /// Downloads newer lists when the last ones are a day old. Returns whether there are any.
 pub fn update() -> Result<bool, String> {
     let dir = updated().ok_or("Missing LOCALAPPDATA")?;
-    let fresh = fs::metadata(dir.join(THREATS))
+    let fresh = dir.join(EDGE).is_file() && fs::metadata(dir.join(THREATS))
         .and_then(|m| m.modified())
         .is_ok_and(|t| {
             SystemTime::now()
@@ -416,14 +433,18 @@ fn translate(text: &str) -> (String, String) {
     }
     (rules, windows)
 }
-fn network(line: &str) -> (Option<String>, Option<String>) {
+/// The pattern of a rule, and its options.
+pub fn parts(line: &str) -> (&str, &str) {
     let split = line.rfind('$').filter(|i| {
         line[i + 1..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '~' || c == '_')
     });
-    let Some(at) = split else {
+    split.map_or((line, ""), |at| (&line[..at], &line[at + 1..]))
+}
+fn network(line: &str) -> (Option<String>, Option<String>) {
+    let (pattern, options) = parts(line);
+    if options.is_empty() {
         return (Some(line.to_owned()), None);
-    };
-    let (pattern, options) = (&line[..at], &line[at + 1..]);
+    }
     // The reason is only shown to people. It comes last and may hold commas.
     let options = options.find("reason=").map_or(options, |i| &options[..i]);
     let hosts = |list: &str| {
@@ -501,7 +522,7 @@ fn blocks_what_ublock_blocks() {
     let text = "||ads.test^$script,redirect=noop.js\n||pop.test^$popup\n*$script,3p,denyallow=cdn.test,domain=site.test\n\
         ||track.test^$removeparam=utm\nsite.test##+js(set-constant, adsOn, false)\nsite.test##.promo:has-text(Ad)\n##.banner\n".to_owned()
         + &"||filler.test^\n".repeat(3);
-    let [main, popups, _] = compile(vec![text]);
+    let [main, popups, ..] = compile(vec![text]);
     let engine = |bytes: &[u8]| {
         let mut e = Engine::default();
         e.deserialize(bytes).unwrap();
@@ -556,7 +577,7 @@ fn finds_dangerous_addresses() {
         "||bad.test^$document\n||1.2.3.4:81/x/Run.sh^$document\n||files.test/a*b^$document\n"
             .into(),
     );
-    let [main, popups, threats] = compile(lists);
+    let [main, popups, threats, _] = compile(lists);
     let engine = |bytes: &[u8]| {
         let mut e = Engine::default();
         e.deserialize(bytes).unwrap();
@@ -571,6 +592,7 @@ fn finds_dangerous_addresses() {
             .iter()
             .map(|b| u64::from_le_bytes(*b))
             .collect(),
+        edge: None,
     };
     assert_eq!(engines.threats.len(), 2);
     let blocked = |url: &str| {

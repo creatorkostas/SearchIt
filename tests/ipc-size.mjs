@@ -1,9 +1,8 @@
 // Count UTF-8 bytes actually sent to the desktop host. No page traffic is counted.
 // Supply the optional older executable first to compare the same local workload.
-import {start,profileRoot} from './ui.mjs'
+import {savedSession,start} from './ui.mjs'
 import {createServer} from 'node:http'
 import {once} from 'node:events'
-import {readFileSync} from 'node:fs'
 import {join,resolve} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 import assert from 'node:assert/strict'
@@ -78,7 +77,7 @@ try{
    console.log(exe,result)
    let saved
    for(let i=0;i<200;i++){
-    try{saved=JSON.parse(readFileSync(join(profileRoot(profile),'session.json'),'utf8'))}catch{}
+    try{saved=savedSession(profile)}catch{}
     if(saved?.activeMarker===9)break
     await delay(25)
    }

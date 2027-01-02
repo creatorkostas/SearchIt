@@ -27,7 +27,7 @@ async function exercise(engine){
   return await js('active().id')
  }
  try{
-  await js(`state.updates=false`)
+  await js(`state.updates=false;state.countBlocked=true;sendPrefs()`);await delay(1500)
   const a=await page('/first'),b=await page('/second')
   await js('menu()');await click('Browser tools');await click('Browser task manager')
   await until(`panel.querySelectorAll('[data-process]').length>1&&panel.textContent.includes('WebView2')`)

@@ -1,9 +1,8 @@
 // Exercise the real menus with synthetic records in an isolated desktop profile.
 import assert from 'node:assert/strict'
-import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
-import {profileRoot,start} from './ui.mjs'
+import {profileRoot,savedSession,start} from './ui.mjs'
 
 function exercise(){
  const failures=[]
@@ -138,7 +137,7 @@ try{
  assert.deepEqual(failures,[])
  let urls
  for(let i=0;i<100;i++){
-  try{urls=JSON.parse(readFileSync(join(profileRoot(profile),'session.json'),'utf8')).history.map(e=>e[1])}catch{}
+  try{urls=savedSession(profile).history.map(e=>e[1])}catch{}
   if(urls?.[0]==='https://recent.test/')break
   await delay(20)
  }

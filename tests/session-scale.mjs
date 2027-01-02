@@ -1,6 +1,5 @@
-import {start,profileRoot} from './ui.mjs'
+import {savedSession,start} from './ui.mjs'
 import {resolve} from 'node:path'
-import {readFileSync} from 'node:fs'
 import {setTimeout as delay} from 'node:timers/promises'
 import assert from 'node:assert/strict'
 // Synthetic tab records only. No external pages load. Timings are medians
@@ -40,14 +39,13 @@ for(const [index,build] of builds.entries()){
  })()`)
  assert(timings?.hit)
  await delay(350)
- const saved=resolve(profileRoot(profile),'session.json')
  const lat=[]
  for(let i=0;i<7;i++){
   const sent=performance.now()
   await shell.js('state.benchIndex='+i+';flush()')
   let record
   for(let j=0;j<800;j++){
-   try{record=JSON.parse(readFileSync(saved,'utf8'));if(record.benchIndex===i)break}catch{}
+   try{record=savedSession(profile);if(record.benchIndex===i)break}catch{}
    await delay(2)
   }
   lat.push(performance.now()-sent)

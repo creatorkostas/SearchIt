@@ -277,7 +277,7 @@ pub fn files_dialog(view: &WebView, allow: bool) -> windows_core::Result<()> {
     )
 }
 
-fn extension_id(ext: &ICoreWebView2BrowserExtension) -> Option<(String, bool)> {
+pub fn extension_id(ext: &ICoreWebView2BrowserExtension) -> Option<(String, bool)> {
     unsafe {
         let mut enabled = BOOL::default();
         let mut raw = PWSTR::null();
@@ -421,6 +421,7 @@ pub fn manage_extensions(
                     // WebView2 also enumerates its PDF viewer and clipboard component.
                     if matches!(id.as_str(), "mhjfbmdgcfjbbpaeojofohoefgiehjai" | "dgiklkfkllikcanfonkcabmbdfmgleag")
                         || bundled.as_ref() == Some(&id)
+                        || id == crate::edge::ID
                     {
                         continue;
                     }

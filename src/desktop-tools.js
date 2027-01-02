@@ -166,6 +166,7 @@ function blockingDashboard(){
  function refresh(reset=false){send('block-stats',{token:++statsToken,reset})}
  sheet('Blocking dashboard',row(total,toolButton('Refresh',()=>refresh()),toolButton('Reset counts',()=>refresh(true))),
   node('p','Built-in filters in this window. Counts stay in memory. Extension activity and cosmetic hiding are excluded.','dim'),
+  ...(privateMode?[]:[setting('Count every request','Off lets Edge block by itself, which is faster, and counts only pages and frames. On checks each request in SearchIt.',choice([[false,'Off'],[true,'On']],!!state.countBlocked,on=>{state.countBlocked=on;sendPrefs();save()}))]),
   node('h3','Sites visited'),sites,node('h3','Request types'),kinds,node('h3','Blocked domains'),hosts)
  statsView=update;cleanupTool=()=>{statsView=null};refresh()
 }

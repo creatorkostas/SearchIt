@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
-import {profileRoot,start} from './ui.mjs'
+import {profileRoot,savedSession,start} from './ui.mjs'
 
 const profile='tool-preferences-'+process.pid
 const launch=keep=>start(process.argv[2]||'target/debug/searchit.exe',profile,{keep,args:['--no-ubo']})
@@ -35,7 +35,7 @@ try{
   hide();flush()
  })()`)
  await delay(400)
- const state=JSON.parse(readFileSync(join(profileRoot(profile),'session.json'),'utf8'))
+ const state=savedSession(profile)
  const library=JSON.parse(readFileSync(join(profileRoot(profile),'snapshots.json'),'utf8'))
  assert.equal(library[0].name,'Research')
  assert.equal(library[0].tabs[0].group,'Projects')

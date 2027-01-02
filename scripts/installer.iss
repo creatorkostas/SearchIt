@@ -33,6 +33,7 @@ Source: "{#Files}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 [InstallDelete]
 ; Files a newer uBlock Origin no longer has.
 Type: filesandordirs; Name: "{app}\uBlock0.chromium"
+Type: files; Name: "{app}\ubo-scriptlets.js"
 
 [Icons]
 Name: "{autoprograms}\SearchIt"; Filename: "{app}\searchit.exe"
@@ -50,6 +51,7 @@ Filename: "{app}\searchit.exe"; Parameters: "--unregister"; RunOnceId: "Unregist
 Type: filesandordirs; Name: "{app}\uBlock0.chromium"
 Type: filesandordirs; Name: "{app}\update"
 Type: files; Name: "{app}\filters-*.bin"
+Type: files; Name: "{app}\filters-edge.json"
 
 [Code]
 procedure CurUninstallStepChanged(Step: TUninstallStep);

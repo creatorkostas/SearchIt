@@ -39,5 +39,14 @@ codegen-units = 1
 [profile.release.package.adblock]
 opt-level = 3
 
+[profile.release.package.regex]
+opt-level = 3
+
+[profile.release.package.regex-automata]
+opt-level = 3
+
+[profile.release.package.regex-syntax]
+opt-level = 3
+
 [features]
 desktop-bench = []

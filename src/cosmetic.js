@@ -2,13 +2,17 @@
 ((host=window.chrome?.webview?.hostObjects)=>{
  if(!host||!/^https?:$/.test(location.protocol))return
  let found
- try{found=JSON.parse(host.sync.searchit.rules(location.href))}catch{}
+ try{found=JSON.parse(host.sync.searchit[location.href])}catch{}
  if(!found)return
- const {css,rules,calls,generic}=found
- if(calls.length)(()=>{
-  const scriptletGlobals={}
-  /*SCRIPTLETS*/
- })()
+ const {css,rules,code,generic}=found
+ // Usually a script of its own, which a strict page cannot refuse, has run this site's scriptlets.
+ // This is for a page that opened without asking for its address first, such as from a service worker.
+ if(code)try{
+  const safe=window.trustedTypes?.createPolicy('searchit',{createScript:s=>s})
+  ;(0,eval)(safe?safe.createScript(code):code)
+ }catch{}
+ // Nothing to hide here, so leave the page alone.
+ if(!css&&!generic&&!rules.length)return
  const sheet=new CSSStyleSheet()
  sheet.replaceSync(css)
  // Pages may replace the list of sheets, so this is checked again after changes.
@@ -114,6 +118,6 @@
  new MutationObserver(list=>{
   for(const m of list)if(m.type==='attributes'){if(generic)changed.add(m.target)}else if(generic)for(const n of m.addedNodes)if(n.nodeType===1)fresh.add(n)
   timer??=setTimeout(work,document.readyState==='loading'?20:100)
- }).observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:['class','id']})
+ }).observe(document,{subtree:true,childList:true,...(generic||jobs.length)&&{attributes:true,attributeFilter:['class','id']}})
  addEventListener('DOMContentLoaded',()=>{clearTimeout(timer);work()},{once:true})
 })(/*HOST*/)

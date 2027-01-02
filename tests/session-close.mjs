@@ -2,14 +2,14 @@
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
 import {once} from 'node:events'
-import {mkdirSync,readFileSync,rmdirSync} from 'node:fs'
+import {DatabaseSync} from 'node:sqlite'
 import {join} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
-import {profileRoot,start} from './ui.mjs'
+import {profileRoot,savedSession,start} from './ui.mjs'
 
 const profile='close-test-'+process.pid
 const app=await start(process.argv[2]||'target/debug/searchit.exe',profile,{args:['--no-ubo']})
-const saved=()=>JSON.parse(readFileSync(join(profileRoot(profile),'session.json'),'utf8'))
+const saved=()=>savedSession(profile)
 try{
  const {js}=app.shell
  await js("state.updates=false;flush();state.checkpoint=1;window.changes=setInterval(save,20)")
@@ -28,16 +28,16 @@ try{
  })()`))
  await delay(500)
  assert.equal(saved().checkpoint,2,'a title update delayed a normal save')
- // Simulate a transient failure creating the temporary file on a fresh snapshot.
+ // Simulate a transient failure writing a fresh snapshot: another program holds the file.
  // The last good file must remain intact and retry without another user action.
- const blocked=join(profileRoot(profile),'session.tmp')
- mkdirSync(blocked)
+ const holder=new DatabaseSync(join(profileRoot(profile),'session.db'))
+ holder.exec('BEGIN IMMEDIATE')
  try{
   await js('sessionFields.clear();sessionSeq=0;state.checkpoint=3;flush()')
-  for(let i=0;i<80&& !await js('sessionSeq===0');i++)await delay(10)
+  for(let i=0;i<200&& !await js('sessionSeq===0');i++)await delay(10)
   assert(await js('sessionSeq===0'),'missing resync after write failure')
   assert.equal(saved().checkpoint,2)
- }finally{rmdirSync(blocked)}
+ }finally{holder.exec('ROLLBACK');holder.close()}
  for(let i=0;i<80&&saved().checkpoint!==3;i++)await delay(25)
  assert.equal(saved().checkpoint,3,'no retry after the first snapshot failed')
  const before=saved().tabs.length

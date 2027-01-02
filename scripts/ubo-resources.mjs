@@ -9,14 +9,14 @@ const {builtinScriptlets}=await load('resources/scriptlets.js')
 const {default:files}=await load('redirect-resources.js')
 const base64=x=>Buffer.from(x).toString('base64'),trusted=on=>on?{permission:1}:{}
 // The filter library only decides which scriptlets a site gets, so it knows them as empty
-// functions. Their code goes to every page as one script, together with what they depend on.
+// functions. SearchIt gives each site the code of its own scriptlets and what they depend on.
 const usable=builtinScriptlets.filter(s=>!s.name.endsWith('.fn'))
 const resources=usable.map(s=>({name:s.name,aliases:s.aliases||[],kind:{mime:'application/javascript'},content:base64(`function ${s.fn.name}(){}`),...trusted(s.requiresTrust)}))
-const code=builtinScriptlets.map(s=>s.fn.toString()).join('\n')
-const run=`const scriptlets={${usable.map(s=>s.fn.name).join()}}
-for(const [name,args] of calls)try{scriptlets[name](...args)}catch{}`
-new Function('calls','scriptletGlobals',code+run)([],{})
-writeFileSync(out.replace('resources.json','scriptlets.js'),code+'\n'+run)
+// Name, code and dependencies, in an order in which every one can run.
+const byName=new Map(builtinScriptlets.map(s=>[s.name,s.fn.name]))
+const code=builtinScriptlets.map(s=>[s.fn.name,s.fn.toString(),(s.dependencies||[]).map(d=>byName.get(d))])
+new Function('scriptletGlobals',code.map(s=>s[1]).join('\n'))({})
+writeFileSync(out.replace('resources.json','scriptlets.json'),JSON.stringify(code))
 const mimes={'.js':'application/javascript','.gif':'image/gif','.png':'image/png','.mp3':'audio/mp3','.mp4':'video/mp4','.xml':'text/xml','.css':'text/css','.html':'text/html','.json':'application/json','.txt':'text/plain','':'text/plain'}
 const present=new Set(readdirSync(join(root,'web_accessible_resources')))
 for(const [name,{alias=[],params,requiresTrust}] of files){

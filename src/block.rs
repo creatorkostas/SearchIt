@@ -2,7 +2,7 @@ use crate::lists::Engines;
 use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
-    collections::HashSet,
+    collections::{HashSet, VecDeque},
     rc::Rc,
     thread::JoinHandle,
 };
@@ -30,6 +30,37 @@ thread_local! {
     static LOADING: RefCell<Option<JoinHandle<Option<Engines>>>> = const { RefCell::new(None) };
     /// Sites where the user switched blocking off.
     static PAUSED: RefCell<HashSet<String>> = RefCell::default();
+    /// Whether this window may leave requests to Edge, and whether it counts them instead.
+    static EDGE: Cell<bool> = const { Cell::new(false) };
+    static COUNTING: Cell<bool> = const { Cell::new(false) };
+    /// What the lists say about the last pages and frames, by their whole address, because an
+    /// exception may name only a part of a site.
+    static PAGES: RefCell<VecDeque<(String, Rc<Page>)>> = RefCell::default();
+}
+struct Page {
+    /// What cosmetic.js gets, as JSON.
+    rules: String,
+    calls: Value,
+    exceptions: HashSet<String>,
+}
+/// A page is looked up as it is requested, as it starts and for the names it uses, so remember it.
+fn page(url: &str) -> Option<Rc<Page>> {
+    let known = PAGES.with_borrow(|p| p.iter().find(|p| p.0 == url).map(|p| p.1.clone()));
+    if known.is_some() {
+        return known;
+    }
+    let (mut rules, exceptions) = engines()?.page_rules(url);
+    let calls = rules.as_object_mut()?.remove("calls")?;
+    let page = Rc::new(Page {
+        rules: rules.to_string(),
+        calls,
+        exceptions,
+    });
+    PAGES.with_borrow_mut(|p| {
+        p.truncate(63);
+        p.push_front((url.to_owned(), page.clone()));
+    });
+    Some(page)
 }
 fn engines() -> Option<Rc<Engines>> {
     ENGINES.with_borrow_mut(|e| {
@@ -51,8 +82,42 @@ pub fn prepare() {
 }
 /// Forgets the loaded lists, so the next request uses the newest ones.
 pub fn reload() {
+    clear_scriptlets();
     ENGINES.set(None);
     LOADING.set(None);
+}
+/// The rules Edge should apply by itself, unless every request has to come here.
+pub fn edge_rules() -> crate::edge::Wanted {
+    if !EDGE.get() || COUNTING.get() {
+        return None;
+    }
+    let rules = engines()?.edge.clone()?;
+    Some((rules, PAUSED.with_borrow(|p| p.iter().cloned().collect())))
+}
+/// Gives Edge the current rules in every open profile. With `now` this may interrupt pages that
+/// are opening. `done` runs once, after the last one.
+pub fn hand_over(now: bool, done: impl FnOnce() + 'static) {
+    let profiles = crate::edge::profiles();
+    let (left, done) = (Rc::new(Cell::new(profiles.len())), Rc::new(Cell::new(Some(done))));
+    if profiles.is_empty() && let Some(done) = done.take() {
+        done();
+    }
+    for data in profiles {
+        let (left, done) = (left.clone(), done.clone());
+        let ready = move || {
+            left.set(left.get() - 1);
+            if left.get() == 0 && let Some(done) = done.take() {
+                done();
+            }
+        };
+        crate::edge::sync(&data, now, Some(Box::new(ready)));
+    }
+}
+/// The blocking dashboard only knows requests that come to this process.
+pub fn set_counting(on: bool) {
+    if COUNTING.replace(on) != on {
+        hand_over(true, || {});
+    }
 }
 /// Chooses between everything uBlock Origin's lists offer and plain EasyList with EasyPrivacy.
 /// Returns whether that changed.
@@ -63,8 +128,11 @@ pub fn set_full(on: bool) -> bool {
     }
     changed
 }
-pub fn pause(sites: HashSet<String>) {
+/// `done` runs once the new choice holds for the next page.
+pub fn pause(sites: HashSet<String>, done: impl FnOnce() + 'static) {
     PAUSED.set(sites);
+    clear_scriptlets();
+    hand_over(true, done);
 }
 fn paused(url: &str) -> bool {
     PAUSED.with_borrow(|sites| {
@@ -119,8 +187,16 @@ fn respond(
     }
 }
 /// Filters the requests of a page. `lists` adds EasyList and EasyPrivacy, which send every request
-/// through this process, so leave them out where uBlock Origin already applies them.
-pub fn install(view: &WebView, policy: Rc<Policy>, lists: bool) -> windows_core::Result<()> {
+/// through this process, so leave them out where uBlock Origin already applies them. Edge takes
+/// most requests over in the profile folder `edge`, for as long as the returned page lives. The flag
+/// says whether the page opens an address at once.
+pub fn install(
+    view: &WebView,
+    policy: Rc<Policy>,
+    lists: bool,
+    edge: Option<(&std::path::Path, bool)>,
+    first: &str,
+) -> windows_core::Result<Option<Rc<crate::edge::Page>>> {
     let core = view.webview();
     let env = view.environment();
     // Only send candidate requests across the WebView2 COM boundary.
@@ -129,34 +205,33 @@ pub fn install(view: &WebView, policy: Rc<Policy>, lists: bool) -> windows_core:
         let lists = lists && engines().is_some();
         let all =
             lists || !policy.allow.is_empty() || !policy.disabled.is_empty() || policy.readonly;
-        for host in if all {
-            vec![""]
+        // data: and blob: requests only matter to read-only and disabled types, so leave them out
+        // otherwise and spare each the round trip to this process.
+        let patterns: Vec<String> = if !policy.readonly && policy.disabled.is_empty() && all {
+            vec![crate::edge::WEB.into()]
+        } else if all {
+            vec!["*".into()]
         } else {
-            HOSTS.split_whitespace().collect()
-        } {
-            let pattern = HSTRING::from(format!("*{host}*"));
-            // Also covers requests from workers, where the runtime can.
-            match core.cast::<ICoreWebView2_22>() {
-                Ok(core) => core.AddWebResourceRequestedFilterWithRequestSourceKinds(
-                    &pattern,
-                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
-                    COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL,
-                )?,
-                Err(_) => core.AddWebResourceRequestedFilter(
-                    &pattern,
-                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
-                )?,
-            }
+            HOSTS.split_whitespace().map(|h| format!("*{h}*")).collect()
+        };
+        for pattern in patterns {
+            crate::edge::filter(&core, &pattern, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)?;
         }
+        let plain = lists && !policy.readonly && policy.disabled.is_empty() && policy.allow.is_empty();
         let mut token = 0;
         // SourceChanged also covers redirects and same-document changes. Keep
         // only the origin since the filter engine uses the source hostname.
         let source = Rc::new(RefCell::new(String::new()));
         // The page being opened, to tell it from the frames inside a page.
         let opening = Rc::new(RefCell::new(String::new()));
+        let scriptlets = Scriptlets::new(core.clone());
         if lists {
             if FULL.get() {
-                pages(&core, opening.clone())?;
+                pages(&core, opening.clone(), scriptlets.clone())?;
+                // The first page of a new tab opens too early for a script added once it starts.
+                if !paused(first) {
+                    scriptlets.prepare(first);
+                }
             }
             let current = source.clone();
             core.add_SourceChanged(
@@ -259,10 +334,13 @@ pub fn install(view: &WebView, policy: Rc<Policy>, lists: bool) -> windows_core:
                         false,
                     );
                     if !found.should_block() {
-                        return match found.rewritten_url.filter(|_| full) {
-                            Some(clean) => request.SetUri(&HSTRING::from(clean)),
-                            None => Ok(()),
-                        };
+                        if let Some(clean) = found.rewritten_url.filter(|_| full) {
+                            request.SetUri(&HSTRING::from(clean))?;
+                        }
+                        if document && full {
+                            scriptlets.prepare(&url);
+                        }
+                        return Ok(());
                     }
                     let site = source.borrow();
                     crate::block_stats::record(if top { &url } else { &site }, &url, ty);
@@ -288,8 +366,12 @@ pub fn install(view: &WebView, policy: Rc<Policy>, lists: bool) -> windows_core:
             })),
             &mut token,
         )?;
+        let Some((data, opens)) = edge else {
+            return Ok(None);
+        };
+        EDGE.set(plain);
+        crate::edge::Page::new(core, data, opens).map(Some)
     }
-    Ok(())
 }
 
 fn same_page(a: &str, b: &str) -> bool {
@@ -307,22 +389,44 @@ fn same_page(a: &str, b: &str) -> bool {
 #[windows_core::implement(IDispatch)]
 struct Rules {
     core: ICoreWebView2,
+    scriptlets: Rc<Scriptlets>,
     frame: bool,
+    /// The address asked about last, and its number.
+    asked: RefCell<(i32, String)>,
 }
 impl Rules {
-    fn answer(&self, id: i32, url: &str, seen: &str) -> Option<Value> {
-        let mut top = url.to_owned();
-        if self.frame {
-            top = unsafe { text(|p| self.core.Source(p)) }.ok()?;
+    fn page(&self, url: &str) -> Option<Rc<Page>> {
+        let paused = if !self.frame {
+            paused(url)
+        } else if PAUSED.with_borrow(HashSet::is_empty) {
+            false
+        } else {
+            paused(&unsafe { text(|p| self.core.Source(p)) }.ok()?)
+        };
+        (crate::web_url(url) && !paused).then(|| page(url))?
+    }
+    fn rules(&self, url: &str) -> Option<String> {
+        let page = self.page(url)?;
+        let late = match &*self.scriptlets.late.borrow() {
+            Some(late) => host(url).is_some_and(|h| late.contains(&h)),
+            None => false,
+        };
+        if !self.frame {
+            self.scriptlets.late.take();
         }
-        if !crate::web_url(url) || paused(&top) {
-            return None;
+        if (late || !host(url).is_some_and(|h| self.scriptlets.has(&h)))
+            && let Some(code) = scriptlets(&page.calls)
+        {
+            return Some(format!("{{\"code\":{},{}", json!(code), &page.rules[1..]));
         }
-        engines()?.cosmetics(url, (id == HIDE).then_some(seen))
+        Some(page.rules.clone())
+    }
+    fn hide(&self, url: &str, seen: &str) -> Option<String> {
+        let page = self.page(url)?;
+        Some(engines()?.selectors(seen, &page.exceptions)?.to_string())
     }
 }
-const RULES: i32 = 1;
-const HIDE: i32 = 2;
+const HIDE: i32 = 1;
 impl IDispatch_Impl for Rules_Impl {
     fn GetTypeInfoCount(&self) -> windows_core::Result<u32> {
         Ok(0)
@@ -343,8 +447,16 @@ impl IDispatch_Impl for Rules_Impl {
         }
         unsafe {
             *ids = match (*names).to_string().as_deref() {
-                Ok("rules") => RULES,
                 Ok("hide") => HIDE,
+                // Reading a value named like the page takes one trip less than calling a method.
+                // A new number each time, as the runtime may remember the number of a name.
+                Ok(url) if url.starts_with("http") => {
+                    let mut asked = self.asked.borrow_mut();
+                    if asked.1 != url {
+                        *asked = (asked.0.wrapping_add(1).max(HIDE + 1), url.to_owned());
+                    }
+                    asked.0
+                }
                 _ => return Err(DISP_E_UNKNOWNNAME.into()),
             };
         }
@@ -378,73 +490,230 @@ impl IDispatch_Impl for Rules_Impl {
                 .map(|s| s.to_string())
                 .unwrap_or_default()
         };
-        // The runtime first asks for a value of that name, without arguments. This says it is a method.
-        if args.is_empty() || !matches!(id, RULES | HIDE) {
+        let asked = self.asked.borrow().clone();
+        let answer = if id == HIDE && !args.is_empty() {
+            self.hide(&arg(0), &arg(1))
+        } else if id > HIDE && id == asked.0 && args.is_empty() {
+            self.rules(&asked.1)
+        } else {
+            // The runtime first asks for a value named "hide". This says it is a method.
             return Err(DISP_E_MEMBERNOTFOUND.into());
-        }
-        let answer = self.answer(id, &arg(0), &arg(1)).unwrap_or_default();
+        };
         if !result.is_null() {
-            unsafe { result.write(VARIANT::from(answer.to_string().as_str())) };
+            unsafe { result.write(VARIANT::from(answer.as_deref().unwrap_or("null"))) };
         }
         Ok(())
     }
 }
 const OBJECT: PCWSTR = windows_core::w!("searchit");
-fn rules(core: &ICoreWebView2, frame: bool) -> VARIANT {
-    let core = core.clone();
-    VARIANT::from(IDispatch::from(Rules { core, frame }))
+fn rules(core: &ICoreWebView2, scriptlets: &Rc<Scriptlets>, frame: bool) -> VARIANT {
+    let (core, scriptlets) = (core.clone(), scriptlets.clone());
+    VARIANT::from(IDispatch::from(Rules {
+        core,
+        scriptlets,
+        frame,
+        asked: RefCell::default(),
+    }))
 }
-/// The script of every page and frame. It holds all scriptlets, because a page may forbid text
-/// from becoming code later.
-fn page_script() -> Option<String> {
-    let scriptlets = std::fs::read_to_string(crate::lists::beside_exe()?.join("ubo-scriptlets.js"));
-    Some(include_str!("cosmetic.js").replace("/*SCRIPTLETS*/", &scriptlets.unwrap_or_default()))
+/// The code for these calls and everything it depends on, or nothing without calls.
+fn scriptlets(calls: &Value) -> Option<String> {
+    type Scriptlet = (String, String, Vec<String>);
+    static ALL: std::sync::LazyLock<Vec<Scriptlet>> = std::sync::LazyLock::new(|| {
+        crate::lists::beside_exe()
+            .and_then(|dir| std::fs::read(dir.join("ubo-scriptlets.json")).ok())
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    });
+    let mut open: Vec<&str> = calls
+        .as_array()?
+        .iter()
+        .filter_map(|c| c[0].as_str())
+        .collect();
+    let mut needed = HashSet::new();
+    while let Some(name) = open.pop() {
+        if needed.insert(name)
+            && let Some((_, _, more)) = ALL.iter().find(|s| s.0 == name)
+        {
+            open.extend(more.iter().map(String::as_str));
+        }
+    }
+    let mut code = String::new();
+    for (_, text, _) in ALL.iter().filter(|s| needed.contains(s.0.as_str())) {
+        code.push_str(text);
+        code.push('\n');
+    }
+    for call in calls.as_array()? {
+        let (name, args) = (call[0].as_str()?, &call[1]);
+        if ALL.iter().any(|s| s.0 == name) {
+            code.push_str(&format!("try{{{name}(...{args})}}catch{{}}\n"));
+        }
+    }
+    (!code.is_empty()).then(|| format!("(()=>{{const scriptletGlobals={{}}\n{code}}})()"))
+}
+/// The sites whose scriptlets a tab runs before their pages start. Giving every frame all of them
+/// costs each new process about five milliseconds.
+struct Scriptlets {
+    core: ICoreWebView2,
+    /// The hosts, and the script of each once the runtime has named it.
+    sites: RefCell<Vec<(String, Option<String>)>>,
+    /// The first page of a new tab only gets scripts added before it was asked for, so these hosts,
+    /// found out later, get theirs from cosmetic.js. None once that page is open.
+    /// shortcut: a page that forbids eval refuses it, load the page again if that ever matters.
+    late: RefCell<Option<Vec<String>>>,
+}
+thread_local! {
+    static TABS: RefCell<Vec<std::rc::Weak<Scriptlets>>> = RefCell::default();
+}
+fn host(url: &str) -> Option<String> {
+    url::Url::parse(url).ok()?.host_str().map(str::to_owned)
+}
+impl Scriptlets {
+    fn new(core: ICoreWebView2) -> Rc<Self> {
+        let tab = Rc::new(Self {
+            core,
+            sites: RefCell::default(),
+            late: RefCell::new(Some(Vec::new())),
+        });
+        TABS.with_borrow_mut(|tabs| {
+            tabs.retain(|t| t.strong_count() > 0);
+            tabs.push(Rc::downgrade(&tab));
+        });
+        tab
+    }
+    fn has(&self, host: &str) -> bool {
+        self.sites.borrow().iter().any(|s| s.0 == host)
+    }
+    /// Forgets every site, when the lists or the paused sites change.
+    fn clear(&self) {
+        for (_, id) in self.sites.take() {
+            self.remove(id);
+        }
+    }
+    fn remove(&self, id: Option<String>) {
+        if let Some(id) = id {
+            unsafe {
+                let _ = self
+                    .core
+                    .RemoveScriptToExecuteOnDocumentCreated(&HSTRING::from(id));
+            }
+        }
+    }
+    /// Gets a site ready as its page is asked for. Nothing may wait for the runtime to confirm the
+    /// script: it does so only once the page has opened, and the page has the script by then.
+    fn prepare(self: &Rc<Self>, url: &str) {
+        let Some(host) = host(url).filter(|h| !self.has(h)) else {
+            return;
+        };
+        let Some(code) = page(url).and_then(|p| scriptlets(&p.calls)) else {
+            return;
+        };
+        let script = format!(
+            "if(location.hostname==={}&&/^https?:$/.test(location.protocol)){code}",
+            json!(host)
+        );
+        let old = {
+            let mut sites = self.sites.borrow_mut();
+            sites.push((host.clone(), None));
+            // A tab that visits many sites should not keep all of their scripts.
+            (sites.len() > 24).then(|| sites.remove(0))
+        };
+        if let Some((_, id)) = old {
+            self.remove(id);
+        }
+        let (tab, name) = (self.clone(), host.clone());
+        let named = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(
+            move |result, id| {
+                let mut sites = tab.sites.borrow_mut();
+                let at = sites.iter().position(|s| s.0 == name && s.1.is_none());
+                match at {
+                    Some(at) if result.is_ok() => sites[at].1 = Some(id),
+                    Some(at) => drop(sites.remove(at)),
+                    // Cleared in the meantime.
+                    None => tab.remove(Some(id)),
+                }
+                Ok(())
+            },
+        ));
+        unsafe {
+            let script = HSTRING::from(script);
+            if self
+                .core
+                .AddScriptToExecuteOnDocumentCreated(&script, &named)
+                .is_err()
+            {
+                self.sites.borrow_mut().retain(|s| s.0 != host);
+            }
+        }
+    }
+}
+fn clear_scriptlets() {
+    PAGES.take();
+    TABS.with_borrow(|tabs| {
+        for tab in tabs.iter().filter_map(std::rc::Weak::upgrade) {
+            tab.clear();
+        }
+    });
 }
 /// Hides page parts and runs scriptlets, in a page and in the frames inside it.
-fn pages(core: &ICoreWebView2, opening: Rc<RefCell<String>>) -> windows_core::Result<()> {
+fn pages(
+    core: &ICoreWebView2,
+    opening: Rc<RefCell<String>>,
+    scriptlets: Rc<Scriptlets>,
+) -> windows_core::Result<()> {
     let mut token = 0;
+    let (next, frames) = (scriptlets.clone(), scriptlets.clone());
     unsafe {
         core.add_NavigationStarting(
             &NavigationStartingEventHandler::create(Box::new(move |_, args| {
                 if let Some(args) = args {
-                    opening.replace(text(|p| args.Uri(p))?);
+                    let url = text(|p| args.Uri(p))?;
+                    if paused(&url) {
+                        // Frames in this page must not run theirs either.
+                        next.clear();
+                    } else {
+                        if let Some(late) = &mut *next.late.borrow_mut() {
+                            late.extend(host(&url).filter(|h| !next.has(h)));
+                        }
+                        next.prepare(&url);
+                    }
+                    opening.replace(url);
                 }
                 Ok(())
             })),
             &mut token,
         )?;
-        core.AddHostObjectToScript(OBJECT, &mut rules(core, false))?;
+        core.AddHostObjectToScript(OBJECT, &mut rules(core, &scriptlets, false))?;
         let page = core.clone();
         core.cast::<ICoreWebView2_4>()?.add_FrameCreated(
             &FrameCreatedEventHandler::create(Box::new(move |_, args| {
-                args.map_or(Ok(()), |a| watch_frame(&page, a.Frame()?))
+                args.map_or(Ok(()), |a| watch_frame(&page, &frames, a.Frame()?))
             })),
             &mut token,
         )?;
-        if let Some(script) = page_script() {
-            core.AddScriptToExecuteOnDocumentCreated(
-                &HSTRING::from(script),
-                &AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| {
-                    Ok(())
-                })),
-            )?;
-        }
+        core.AddScriptToExecuteOnDocumentCreated(
+            &HSTRING::from(include_str!("cosmetic.js")),
+            &AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(()))),
+        )?;
     }
     Ok(())
 }
-fn watch_frame(core: &ICoreWebView2, frame: ICoreWebView2Frame) -> windows_core::Result<()> {
+fn watch_frame(
+    core: &ICoreWebView2,
+    scriptlets: &Rc<Scriptlets>,
+    frame: ICoreWebView2Frame,
+) -> windows_core::Result<()> {
     unsafe {
         frame.AddHostObjectToScriptWithOrigins(
             OBJECT,
-            &mut rules(core, true),
+            &mut rules(core, scriptlets, true),
             1,
             &windows_core::w!("*"),
         )?;
         if let Ok(nested) = frame.cast::<ICoreWebView2Frame7>() {
-            let page = core.clone();
+            let (page, scriptlets) = (core.clone(), scriptlets.clone());
             nested.add_FrameCreated(
                 &FrameChildFrameCreatedEventHandler::create(Box::new(move |_, args| {
-                    args.map_or(Ok(()), |a| watch_frame(&page, a.Frame()?))
+                    args.map_or(Ok(()), |a| watch_frame(&page, &scriptlets, a.Frame()?))
                 })),
                 &mut 0,
             )?;

@@ -268,7 +268,7 @@ const fixed=['Tab','Shift+Tab','1','2','3','4','5','6','7','8','9','F11','+','Sh
 const tints={Lagoon:[195,.045],Moss:[150,.045],Ember:[48,.05],Rose:[5,.045],Iris:[290,.045],Graphite:[230,.008]}
 const engines={ddg:['DuckDuckGo','https://duckduckgo.com/?q='],g:['Google','https://www.google.com/search?q='],b:['Bing','https://www.bing.com/search?q='],br:['Brave Search','https://search.brave.com/search?q=']}
 const bangs={w:'https://en.wikipedia.org/wiki/Special:Search?search=',gh:'https://github.com/search?q=',yt:'https://www.youtube.com/results?search_query=',mdn:'https://developer.mozilla.org/en-US/search?q=',so:'https://stackoverflow.com/search?q=',r:'https://www.reddit.com/search/?q=',...Object.fromEntries(Object.entries(engines).map(([k,v])=>[k,v[1]]))}
-let state={tabs:[],active:0,space:'Home',spaces:['Home'],tints:{},icons:{},bookmarks:[],history:[],keys:{...defaults},layout:'vertical',sidebar:240,tabHeight:36,corner:10,tabRadius:9,uiSize:13,addressWidth:620,minutes:15,theme:'auto',engine:'ddg',downloads:[],zoom:{},smartscreen:true,passwords:true,archive:[],archiveDays:7,folded:{},hidden:{},agents:false,agentSites:[],mini:true,encrypt:true,full:true,paused:[],site:false,log:[],readerSize:19}
+let state={tabs:[],active:0,space:'Home',spaces:['Home'],tints:{},icons:{},bookmarks:[],history:[],keys:{...defaults},layout:'vertical',sidebar:240,tabHeight:36,corner:10,tabRadius:9,uiSize:13,addressWidth:620,minutes:30,theme:'auto',engine:'ddg',downloads:[],zoom:{},smartscreen:true,passwords:true,archive:[],archiveDays:7,folded:{},hidden:{},agents:false,agentSites:[],mini:true,encrypt:true,full:true,paused:[],site:false,log:[],readerSize:19}
 let next=0,panes=[],peek=null,privateMode=false,closed=[],living=new Map(),timer,toastTimer,reveal=false,full=false,profiles=[],about={},update={},sites=[],showSites=null,tasks=[],recording=null
 function tabById(id){
  const live=living.get(id)
@@ -544,7 +544,7 @@ const tabRows=new Map()
 function makeRow(tab){
  const r=node('div','','tab'),main=btn('',()=>select(tab.id,true),'main')
  main.append(node('span','','label grow'),node('span','','box'))
- r.append(main,iconBtn('sound','Mute tab',()=>send('mute',{id:tab.id}),'mini sound'),iconBtn('stop','Close tab',()=>closeTab(tab.id),'mini x'))
+ r.append(main,iconBtn('','Mute tab',()=>send('mute',{id:tab.id}),'mini sound'),iconBtn('stop','Close tab',()=>closeTab(tab.id),'mini x'))
  r.onauxclick=e=>{if(e.button===1)closeTab(tab.id)}
  r.onpointerenter=()=>beginHover(tab,r)
  r.onpointerleave=()=>{if(hoverTab===tab)cancelHover()}
@@ -593,7 +593,9 @@ function updateRow(tab){
  r.classList.toggle('agent',!!tab.agent);r.classList.toggle('member',!!tab.group&&!tab.pin)
  r.classList.toggle('sleep',!!tab.sleep);r.classList.toggle('pinned',!!tab.pin)
  const sound=r.children[1];sound.hidden=!tab.audio&&!tab.muted
- paint(sound,tab.muted?'mute':'sound');sound.title=tab.muted?'Unmute tab':'Mute tab'
+ // Most tabs never play sound, so their hidden button gets its icon later.
+ if(!sound.hidden)paint(sound,tab.muted?'mute':'sound')
+ sound.title=tab.muted?'Unmute tab':'Mute tab'
 }
 function downloadButton(){
  let busy=0,live=false
@@ -1776,7 +1778,7 @@ function protect(on){state.extension=on;save();send('consent',{enabled:on});rest
 function blockFully(on){state.full=on;sendPrefs();save();restartPages();refreshLists()}
 function pauseSite(t,off){
  const h=host(t.url);state.paused=state.paused.filter(s=>s!==h);if(off)state.paused.push(h)
- sendPaused();save();render();nav('reload')
+ sendPaused(t.id);save();render()
 }
 const refreshLists=()=>{if(!privateMode&&state.updates!==false&&state.full&&!state.extension)send('lists')}
 // The native side closed every page. Drawing the layout opens them again.
@@ -2066,8 +2068,8 @@ function menu(){
  ['split',shown().length>1?'Close split view':'Split view',split,k.Split],shown().length>1&&base().length<4&&['plus','Add a page to the split',splitMenu],['peek','Preview a page',actions.Glance,k.Glance],['pip','Picture in picture',()=>{if(living.has(state.active))nav('pip')}],url&&['zap','Remove an element',zap],['side',state.layout==='compact'?'Show sidebar':'Hide sidebar',actions.Compact,k.Compact],'-',
  ['star','Bookmarks',()=>library('bookmarks')],['clock','History',actions.History,k.History],['save','Downloads',actions.Downloads,k.Downloads],['robot','Tasks',showTasks],'-',url&&['code','Developer tools',()=>nav('tools')],['gear','Settings',settings])
 }
-const sendPrefs=()=>send('prefs',{major:Number(navigator.userAgent.match(/Chrome\/(\d+)/)?.[1]),fingerprint:state.fingerprint??'standard',autoReject:state.autoReject!==false,smartscreen:state.smartscreen,passwords:state.passwords,encrypt:state.encrypt,full:state.full,debug:state.debug})
-const sendPaused=()=>send('pause',{sites:state.paused})
+const sendPrefs=()=>send('prefs',{major:Number(navigator.userAgent.match(/Chrome\/(\d+)/)?.[1]),fingerprint:state.fingerprint??'standard',autoReject:state.autoReject!==false,smartscreen:state.smartscreen,passwords:state.passwords,encrypt:state.encrypt,full:state.full,debug:state.debug,count:!!state.countBlocked})
+const sendPaused=id=>send('pause',{sites:state.paused,id})
 const sendKeys=()=>send('keys',{keys:[...Object.values(state.keys),...fixed]})
 for(const [id,art] of Object.entries({toggle:'side',back:'back',forward:'forward',split:'split',menu:'menu',loads:'save',min:'min',max:'max',close:'stop',library:'books',settings:'gear',shield:'shield',star:'star',dismiss:'stop'})){paint($(id),art);if($(id).title)$(id).setAttribute('aria-label',$(id).title)}
 $('new').append(icon('plus'),node('span','New tab','grow'))
@@ -2292,6 +2294,7 @@ window.receive=([type,i,value,flag,extra,site])=>{
   if(!panel.hidden&&panel.dataset.view==='snapshots')snapshots()
   return
  }
+ if(type==='paused'){if(state.active===i)nav('reload');else if(living.has(i))send('reload',{id:i});return}
  if(type==='block-stats'){if(i===statsToken)statsView?.(value);return}
  if(type==='wallpaper'){wallpaper=i;lastHome='';if(!active()?.url)home();return}
  if(type==='web-exited'){failedPages(i);return}

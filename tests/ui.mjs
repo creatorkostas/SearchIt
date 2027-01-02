@@ -1,6 +1,18 @@
 // Starts the desktop window and connects to its interface through DevTools.
-import {spawn} from 'node:child_process';import {readFileSync,rmSync} from 'node:fs';import {join} from 'node:path';import {once} from 'node:events';import {setTimeout as delay} from 'node:timers/promises'
+import {spawn} from 'node:child_process';import {readFileSync,rmSync} from 'node:fs';import {join} from 'node:path';import {DatabaseSync} from 'node:sqlite';import {once} from 'node:events';import {setTimeout as delay} from 'node:timers/promises'
 export const profileRoot=profile=>join(process.env.LOCALAPPDATA,'SearchIt','Desktop-'+profile)
+// The session as SearchIt would load it.
+export function savedSession(profile){
+ const db=new DatabaseSync(join(profileRoot(profile),'session.db'),{readOnly:true,timeout:1000})
+ try{
+  db.exec('BEGIN')
+  const out={};for(const r of db.prepare('SELECT name,data FROM field').all())out[r.name]=JSON.parse(r.data)
+  for(const r of db.prepare('SELECT name,data FROM list ORDER BY name,pos').all())(out[r.name]??=[]).push(JSON.parse(r.data))
+  const icons=db.prepare('SELECT host,data FROM icon ORDER BY age').all()
+  if(icons.length)out.icons=Object.fromEntries(icons.map(r=>[r.host,JSON.parse(r.data)]))
+  return out
+ }finally{db.close()}
+}
 export async function attach(profile){
  const root=profileRoot(profile)
  const connect=async(dir,pick)=>{

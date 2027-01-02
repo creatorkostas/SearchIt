@@ -8,6 +8,7 @@ mod block;
 mod block_stats;
 mod resources;
 mod debug;
+mod edge;
 mod import;
 mod lists;
 mod mcp;
@@ -117,6 +118,8 @@ struct Tab {
     geometry: Option<[f64; 4]>,
     prepared: bool,
     secure: Rc<secure::Attempt>,
+    /// Lets Edge filter the requests of this page while it is open.
+    _filter: Option<Rc<edge::Page>>,
 }
 impl Tab {
     fn navigate(&mut self, url: &str) -> Result<(), String> {
@@ -396,7 +399,9 @@ impl Browser {
             )
             .map_err(|e| e.to_string())?;
         }
-        block::install(&view, self.policy.clone(), !self.ubo).map_err(|e| e.to_string())?;
+        let own = (!agent && !self.private).then_some((dir.as_path(), !url.is_empty()));
+        let filter = block::install(&view, self.policy.clone(), !self.ubo, own, url)
+            .map_err(|e| e.to_string())?;
         if !self.ubo && !agent && !self.private {
             let _ = native::stop_extension(&view, &dir);
         }
@@ -425,8 +430,15 @@ impl Browser {
             .find(|id| !id.is_empty());
         if let Some(ext) = installed.filter(|_| self.ubo) {
             let _ = self.proxy.send_event(Cmd::Extension(id, ext.to_owned()));
-        } else if !self.ubo
-            || native::extension(&view, &dir, move |s| {
+        } else if !self.ubo {
+            let open = move || {
+                let _ = proxy.send_event(Cmd::Extension(id, String::new()));
+            };
+            match own {
+                Some((profile, _)) => edge::sync(profile, false, Some(Box::new(open))),
+                None => open(),
+            }
+        } else if native::extension(&view, &dir, move |s| {
                 let _ = proxy.send_event(if agent || s.is_empty() {
                     Cmd::Extension(id, s)
                 } else {
@@ -462,6 +474,7 @@ impl Browser {
                 geometry: None,
                 prepared: false,
                 secure: attempt,
+                _filter: filter,
             },
         );
         if agent {
@@ -598,6 +611,7 @@ impl Browser {
             if a["history"] == true {
                 block_stats::report(true);
                 debug::erase(&self.root);
+                session_store::forget_old(&self.root);
             }
         }
         match op {
@@ -646,21 +660,13 @@ impl Browser {
                     if let Some(writer) = &self.session {
                         writer.drain()?;
                     }
-                    let path = self.root.join("session.json");
-                    let state = fs::read(&path)
-                        .ok()
-                        .map(|b| serde_json::from_slice::<Value>(&b).ok());
-                    if state == Some(None) {
-                        // Keep an unreadable session instead of overwriting it.
-                        let _ = fs::rename(&path, path.with_extension("damaged.json"));
-                    }
-                    state.flatten()
+                    session_store::load(&self.root)
                 };
                 let mut init = json!(["init", null, self.private, self.ubo, start_page(), self.site]);
                 init[1] = saved.unwrap_or_default();
                 self.emit_ref(&init);
                 if init[1].is_object() && let Some(writer) = &self.session {
-                    writer.restore(init[1].take())?;
+                    writer.restore(&init[1])?;
                 }
                 self.window
                     .set_visible(!std::env::args().any(|a| a == "--test-ui"));
@@ -680,13 +686,16 @@ impl Browser {
             }
             // Sites the user switched blocking off for.
             "pause" => {
+                let proxy = self.proxy.clone();
+                let sites = a["sites"].as_array().into_iter().flatten();
                 block::pause(
-                a["sites"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|s| s.as_str().map(String::from))
-                    .collect(),
+                    sites.filter_map(|s| s.as_str().map(String::from)).collect(),
+                    // The page may only load again once the change holds.
+                    move || {
+                        if id > 0 {
+                            let _ = proxy.send_event(Cmd::Paused(id));
+                        }
+                    },
                 );
             }
             "lists" => {
@@ -764,6 +773,7 @@ impl Browser {
                 let keep = a["debug"] != false && !self.private;
                 debug::set(keep, &self.root);
                 secure::set(a["encrypt"] != false);
+                block::set_counting(a["count"] == true);
                 // Pages get their filters when they are made.
                 self.full = a["full"] != false;
                 let auto_reject = a["autoReject"] != false;
@@ -1276,19 +1286,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let private = flag("--private") || (agent && profile.is_none());
     let events = EventLoopBuilder::<Cmd>::with_user_event().build();
-    let window = WindowBuilder::new()
-        .with_title(if private {
-            "SearchIt · Private"
-        } else {
-            "SearchIt"
-        })
-        .with_inner_size(LogicalSize::new(1280., 820.))
-        .with_min_inner_size(LogicalSize::new(640., 440.))
-        .with_window_icon(Icon::from_resource(1, None).ok())
-        .with_decorations(agent)
-        // The interface shows the window once it can draw, avoiding a blank flash.
-        .with_visible(false)
-        .build(&events)?;
     let base = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("Missing LOCALAPPDATA")?)
         .join("SearchIt");
     let root = base.join(format!(
@@ -1318,6 +1315,24 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         // This process receives its own address through "init".
         let _ = fs::remove_file(root.join(format!("open-{}.txt", std::process::id())));
     }
+    // Read the session while this thread makes the window.
+    let session = (!agent && !private).then(|| {
+        let root = root.clone();
+        std::thread::spawn(move || session_store::load(&root))
+    });
+    let window = WindowBuilder::new()
+        .with_title(if private {
+            "SearchIt · Private"
+        } else {
+            "SearchIt"
+        })
+        .with_inner_size(LogicalSize::new(1280., 820.))
+        .with_min_inner_size(LogicalSize::new(640., 440.))
+        .with_window_icon(Icon::from_resource(1, None).ok())
+        .with_decorations(agent)
+        // The interface shows the window once it can draw, avoiding a blank flash.
+        .with_visible(false)
+        .build(&events)?;
     let csv = |key: &str| {
         opt(key)
             .unwrap_or_default()
@@ -1341,9 +1356,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Err("Empty host allowlist".into());
     }
     let proxy = events.create_proxy();
-    let saved = fs::read(root.join("session.json"))
-        .ok()
-        .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+    let saved = match session.map(|s| s.join()) {
+        Some(Err(_)) => return Err("Could not read the session".into()),
+        saved => saved.and_then(Result::ok).flatten(),
+    };
     // The built-in lists replaced the extension as the default. A profile from before that has no
     // "full" setting and moves over once. It keeps the folder that holds its sign-ins.
     let had = |k: &str| saved.as_ref().is_some_and(|s| s[k] == true);
@@ -1386,10 +1402,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let mut context = WebContext::new(Some(root.join("shell")));
         let p = proxy.clone();
         let b = WebViewBuilder::new_with_web_context(&mut context)
-            // This environment draws only our local HTML controls. Rasterizing
-            // them in software avoids a second GPU working set. Web content
-            // has separate environments and keeps hardware acceleration.
-            .with_additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI --disable-gpu")
+            .with_additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI")
             .with_background_color(if window.theme() == Theme::Dark {
                 (32, 38, 40, 255)
             } else {
@@ -1698,7 +1711,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         t.extension = Some(ext.clone());
                         // Without uBlock Origin the built-in lists take over.
                         if app.ubo && ext.is_empty() {
-                            let _ = block::install(&t.view, app.policy.clone(), true);
+                            let _ = block::install(&t.view, app.policy.clone(), true, None, &t.queued);
                         }
                         let url = std::mem::take(&mut t.queued);
                         if !url.is_empty() {
@@ -1890,10 +1903,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         app.emit(json!(["error", e]));
                     }
                 }
+                Cmd::Paused(id) => app.emit(json!(["paused", id])),
                 Cmd::Lists => {
                     block::reload();
                     if !app.tabs.is_empty() {
                         block::prepare();
+                        block::hand_over(false, || {});
                     }
                 }
                 Cmd::Launch => {
