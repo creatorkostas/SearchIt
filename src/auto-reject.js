@@ -50,7 +50,7 @@
   pending.add(root)
   if(!timer)timer=setTimeout(scan,120)
  }
- new MutationObserver(records=>{
+ const observer=new MutationObserver(records=>{
   for(const m of records){
    if(m.type==='attributes'){
     if(m.target.matches(containers)&&m.target!==document.body&&m.target!==document.documentElement)queue(m.target)
@@ -59,7 +59,22 @@
     else if(n.nodeType===3&&m.target.nodeType===1&&m.target.matches(controls))queue(m.target)
    }
   }
- }).observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:['hidden','open','aria-hidden','class']})
+ })
+ let rest
+ function watch(){
+  observer.observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:['hidden','open','aria-hidden','class']})
+  // Settings → Labs: banners come early, so stop following every change after 30 seconds.
+  if(/*brief*/false){clearTimeout(rest);rest=setTimeout(()=>observer.disconnect(),30000)}
+ }
+ watch()
+ if(/*brief*/false){
+  addEventListener('load',watch,{once:true})
+  let url=location.href
+  navigation.addEventListener('currententrychange',()=>{
+   if(location.href===url)return
+   url=location.href;watch();queue(document)
+  })
+ }
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>queue(document),{once:true})
  else queue(document)
 })()

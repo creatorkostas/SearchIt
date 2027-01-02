@@ -156,6 +156,9 @@ struct Browser {
     /// Keep the original profile directory, including its sign-ins and extensions.
     site: bool,
     auto_reject: bool,
+    /// Settings → Labs: stop looking for banners a while after a page opened.
+    brief_reject: bool,
+    page_args: String,
     fingerprint: u8,
     store_checks: HashMap<PathBuf, std::time::Instant>,
     store_major: u64,
@@ -271,7 +274,12 @@ impl Browser {
             init.push_str(include_str!("typed.js"));
             if self.auto_reject {
                 init.push_str(";\n");
-                init.push_str(include_str!("auto-reject.js"));
+                let script = include_str!("auto-reject.js");
+                if self.brief_reject {
+                    init.push_str(&script.replace("/*brief*/false", "true"));
+                } else {
+                    init.push_str(script);
+                }
             }
         }
         let extension_popup = url.starts_with("chrome-extension://");
@@ -364,7 +372,7 @@ impl Browser {
             builder
                 .with_devtools(true)
                 .with_hotkeys_zoom(true)
-                .with_additional_browser_args(PAGE_ARGS)
+                .with_additional_browser_args(&self.page_args)
         };
         // A web message can only affect focus for a matching, policy-checked popup.
         let builder = if agent {
@@ -793,14 +801,16 @@ impl Browser {
                 // Pages get their filters when they are made.
                 self.full = a["full"] != false;
                 let auto_reject = a["autoReject"] != false;
+                let brief_reject = a["briefReject"] == true;
                 let fingerprint = match a["fingerprint"].as_str() {
                     Some("off") => 0,
                     Some("strict") => 2,
                     _ => 1,
                 };
-                if block::set_full(self.full) || self.auto_reject != auto_reject || self.fingerprint != fingerprint {
+                if block::set_full(self.full) || self.auto_reject != auto_reject || self.brief_reject != brief_reject || self.fingerprint != fingerprint {
                     self.fingerprint = fingerprint;
                     self.auto_reject = auto_reject;
+                    self.brief_reject = brief_reject;
                     self.tabs.clear();
                 }
                 for t in self.tabs.values() {
@@ -1224,10 +1234,10 @@ impl Browser {
     }
 }
 // wry's defaults switch SmartScreen off and let sites play sound at once. Back and Forward reuse
-// the last two pages as they were. WebView2 would drop those, and its caches, whenever another window
+// the last page as it was. WebView2 would drop that, and its caches, whenever another window
 // becomes active, because it then acts as if memory ran out. The size limits both the cached files
 // and the compiled scripts, which otherwise grow to several hundred megabytes each.
-const PAGE_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msWebView2SimulateMemoryPressureWhenInactive --enable-features=BackForwardCache,BackForwardCacheSize:cache_size/2/foreground_cache_size/2 --autoplay-policy=document-user-activation-required --disk-cache-size=134217728";
+const PAGE_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msWebView2SimulateMemoryPressureWhenInactive --enable-features=BackForwardCache,BackForwardCacheSize:cache_size/1/foreground_cache_size/1 --autoplay-policy=document-user-activation-required --disk-cache-size=134217728";
 fn page_folder(root: &std::path::Path, site: bool, container: &str) -> PathBuf {
     root.join(format!(
         "{}-{container}",
@@ -1393,8 +1403,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // The built-in lists replaced the extension as the default. A profile from before that has no
     // "full" setting and moves over once. It keeps the folder that holds its sign-ins.
     let had = |k: &str| saved.as_ref().is_some_and(|s| s[k] == true);
-    // Settings → Labs. The browser process only reads this when it starts.
+    // Settings → Labs. The browser processes only read these when they start.
     let software = saved.as_ref().is_some_and(|s| s["interfaceGpu"] == false);
+    let mut page_args = PAGE_ARGS.to_owned();
+    if saved.as_ref().is_some_and(|s| s["sharedSites"] == true) {
+        page_args.push_str(" --process-per-site");
+    }
     let ubo = flag("--ubo")
         || test_port.is_some()
         || !agent
@@ -1424,7 +1438,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .filter(|s| safe_name(s))
             .unwrap_or("default");
         let dir = page_folder(&root, site, container);
-        native::warm(window.hwnd(), &dir, PAGE_ARGS, true)
+        native::warm(window.hwnd(), &dir, &page_args, true)
             .ok()
             .map(|w| (dir, w))
     };
@@ -1509,6 +1523,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         ubo,
         site,
         auto_reject: true,
+        brief_reject: false,
+        page_args,
         fingerprint: 1,
         store_checks: HashMap::new(),
         store_major: 145,

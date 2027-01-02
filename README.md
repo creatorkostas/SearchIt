@@ -37,7 +37,7 @@ SearchIt is written in Rust and uses Microsoft Edge WebView2.
 - Find in page (**Ctrl+F**)
 - Keyboard shortcuts you can change
 - Early loading of same-site links you point at
-- Back and Forward show recent pages at once, as you left them
+- Back and Forward show the last page at once, as you left it
 - Opens PDFs, pictures and web pages from this PC
 
 **Pages and video**
@@ -174,7 +174,7 @@ Open **Menu → Browser tools**, or press **Ctrl+K** and type a tool name. The s
 
 Drag a split divider to resize panes, or focus it and use the arrow keys. Double-click to balance the divider. Use **Swap with next pane** in the split menu or a tab's context menu to rearrange pages. Each workspace remembers its proportions.
 
-**Settings → Labs** holds experiments. **Draw the interface with the GPU** is on by default. Turning it off saves graphics memory but uses more CPU for panels, and takes effect after a restart. Websites keep using the GPU.
+**Settings → Labs** holds experiments. **Draw the interface with the GPU** is on by default. Turning it off saves graphics memory but uses more CPU for panels, and takes effect after a restart. Websites keep using the GPU. **Share one process per site** saves memory when several tabs show the same site, but a crash or hang in one of them affects the others. It also needs a restart. **Stop looking for banners after 30 seconds** lowers the CPU use of auto-reject on busy pages, but misses banners and popups that appear later. It looks again when the page's address changes. Both are off by default.
 
 Hover over an inactive tab to preview it. SearchIt keeps up to twelve recent thumbnails in memory. Tabs without a captured frame show their title and status. Previews are disabled in private windows and can be turned off in **Settings → Appearance**.
 
@@ -351,6 +351,7 @@ node tests/tasks.mjs
 node tests/builder.mjs
 node tests/blocking.mjs
 node tests/adblock.mjs
+node tests/banners.mjs
 node tests/desktop.mjs
 node tests/speed.mjs
 node tests/preload.mjs

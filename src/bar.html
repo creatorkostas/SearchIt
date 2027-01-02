@@ -2037,7 +2037,9 @@ function showSettings(){
  setting('Bookmarks and history','Reads the profile of another browser on this PC.',importRow()),
  setting('Bookmark file','The HTML file that every browser can export and import.',btn('Import…',()=>send('pick',{what:'bookmarks'}),'soft'),btn('Export…',()=>send('pick',{what:'export',html:exportBookmarks()}),'soft')),
  ...(privateMode?[]:[node('h3','Labs'),
- setting('Draw the interface with the GPU','Experimental. Off saves about 150 to 250 MB of graphics memory, but panels use more CPU and large or 4K screens may feel slower. Websites always use the GPU. Takes effect after a restart.',choice(onOff,state.interfaceGpu!==false,v=>{state.interfaceGpu=v;save();toast('Restart SearchIt to apply this','Restart',restart)}))]),
+ setting('Draw the interface with the GPU','Experimental. Off saves about 150 to 250 MB of graphics memory, but panels use more CPU and large or 4K screens may feel slower. Websites always use the GPU. Takes effect after a restart.',choice(onOff,state.interfaceGpu!==false,v=>{state.interfaceGpu=v;save();toast('Restart SearchIt to apply this','Restart',restart)})),
+ setting('Share one process per site','Experimental. Tabs on the same site share memory, but if one of them crashes or hangs, so do the others. Takes effect after a restart.',choice(onOff,!!state.sharedSites,v=>{state.sharedSites=v;save();toast('Restart SearchIt to apply this','Restart',restart)})),
+ setting('Stop looking for banners after 30 seconds','Experimental. Auto-reject uses less CPU on busy pages, but misses banners and popups that appear later. It looks again when the address changes. Switching reloads your tabs.',choice(onOff,!!state.briefReject,on=>{if(on!==!!state.briefReject){prefs('briefReject')(on);restartPages()}}))]),
  node('h3','Keyboard shortcuts'),
  setting('Change a shortcut','Select a field, then press Ctrl with a letter. Shift is optional. Escape cancels.',btn('Reset all',()=>{state.keys={...defaults};sendKeys();applyToolbar();toolbar();save();showSettings()},'soft')),...keys]
  const page=$('preferences'),grid=node('div','','settingsGrid'),nav=node('nav',''),content=node('div','')
@@ -2073,7 +2075,7 @@ function menu(){
  ['split',shown().length>1?'Close split view':'Split view',split,k.Split],shown().length>1&&base().length<4&&['plus','Add a page to the split',splitMenu],['peek','Preview a page',actions.Glance,k.Glance],['pip','Picture in picture',()=>{if(living.has(state.active))nav('pip')}],url&&['zap','Remove an element',zap],['side',state.layout==='compact'?'Show sidebar':'Hide sidebar',actions.Compact,k.Compact],'-',
  ['star','Bookmarks',()=>library('bookmarks')],['clock','History',actions.History,k.History],['save','Downloads',actions.Downloads,k.Downloads],['robot','Tasks',showTasks],'-',url&&['code','Developer tools',()=>nav('tools')],['gear','Settings',settings])
 }
-const sendPrefs=()=>send('prefs',{major:Number(navigator.userAgent.match(/Chrome\/(\d+)/)?.[1]),fingerprint:state.fingerprint??'standard',autoReject:state.autoReject!==false,smartscreen:state.smartscreen,passwords:state.passwords,encrypt:state.encrypt,full:state.full,debug:state.debug,count:!!state.countBlocked})
+const sendPrefs=()=>send('prefs',{major:Number(navigator.userAgent.match(/Chrome\/(\d+)/)?.[1]),fingerprint:state.fingerprint??'standard',autoReject:state.autoReject!==false,briefReject:!!state.briefReject,smartscreen:state.smartscreen,passwords:state.passwords,encrypt:state.encrypt,full:state.full,debug:state.debug,count:!!state.countBlocked})
 const sendPaused=id=>send('pause',{sites:state.paused,id})
 const sendKeys=()=>send('keys',{keys:[...Object.values(state.keys),...fixed]})
 for(const [id,art] of Object.entries({toggle:'side',back:'back',forward:'forward',split:'split',menu:'menu',loads:'save',min:'min',max:'max',close:'stop',library:'books',settings:'gear',shield:'shield',star:'star',dismiss:'stop'})){paint($(id),art);if($(id).title)$(id).setAttribute('aria-label',$(id).title)}
