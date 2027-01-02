@@ -10,7 +10,7 @@ SearchIt is a Windows browser for everyday browsing and AI agents. Organize tabs
 
 SearchIt is written in Rust and uses Microsoft Edge WebView2.
 
-**New in v0.2.3** · Choose a custom workspace colour with the colour picker or a hex code. Under **Settings → Appearance**, adjust browser text size, tab shape and address bar width. Website zoom stays the same.
+**New in v0.2.6** · Tabs hidden for 5 minutes pause until you return, and minimizing frees most of the memory SearchIt uses. Edge now blocks most ads and trackers by itself, so pages wait less. Extension popups act on the page behind them. **Settings → Labs** can turn off GPU drawing for the interface.
 
 ## Features
 
