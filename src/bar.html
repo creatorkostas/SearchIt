@@ -1408,7 +1408,7 @@ function finishSleep(t,result){
   if(!shown().includes(t)){t.keptSince=idleSince(t);scheduleSleepCheck(1)}
   return
  }
- if(p.x||p.y||p.at)t.resume={url:t.url,x:p.x,y:p.y,at:p.at,index:p.index,video:p.video===true,duration:Number.isFinite(p.duration)?p.duration:0}
+ if(p.x||p.y||p.at||p.box)t.resume={box:p.box,url:t.url,x:p.x,y:p.y,at:p.at,index:p.index,video:p.video===true,duration:Number.isFinite(p.duration)?p.duration:0}
  else delete t.resume
  drop(t.id);t.sleep=true;t.ubo=t.loading=t.audio=false
  if(job.detach){unsplit(t.id);render()}else{updateRow(t);save()}
@@ -2497,8 +2497,8 @@ window.receive=([type,i,value,flag,extra,site])=>{
   t.rate=1
   if(rates.includes(speed))applyRate(t,speed,true)
   if(t.resume){
-   const {url,x,y,at,index,video,duration}=t.resume
-   if(url===value)send('resume',{id:t.id,url,x,y,at,index,video,duration})
+   const {url}=t.resume
+   if(url===value)send('resume',{...t.resume,id:t.id})
    delete t.resume
   }
  }

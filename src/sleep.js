@@ -9,5 +9,16 @@
       at=v.currentTime;index=i;area=size;video=v.tagName==='VIDEO';duration=v.duration
     }
   }
-  return {x:scrollX,y:scrollY,at,index,video,duration}
+  // Many apps scroll a panel of their own, not the window: keep the largest one.
+  let panel=null,largest=innerWidth*innerHeight/4
+  for(const e of document.querySelectorAll('body *')){
+    const size=e.scrollTop>0||e.scrollLeft>0?e.clientWidth*e.clientHeight:0
+    if(size>largest){largest=size;panel=e}
+  }
+  let box=null
+  if(panel){
+    box={path:[],x:panel.scrollLeft,y:panel.scrollTop}
+    for(let e=panel;e&&e!==document.body;e=e.parentElement)box.path.unshift(Array.prototype.indexOf.call(e.parentElement?.children||[],e))
+  }
+  return {x:scrollX,y:scrollY,at,index,video,duration,box}
 })

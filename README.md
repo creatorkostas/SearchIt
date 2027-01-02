@@ -10,7 +10,7 @@ SearchIt is a Windows browser for everyday browsing and AI agents. Organize tabs
 
 SearchIt is written in Rust and uses Microsoft Edge WebView2.
 
-**New in v0.2.8** · **Settings → Labs** has two new options to use less memory and CPU: tabs on the same site can share one process, and auto-reject can stop looking for banners after 30 seconds. Back and Forward now keep one page ready instead of two.
+**New in v0.2.9** · Waking a sleeping tab returns you to your place more reliably: scrolled panels inside apps are remembered, and videos resume after adverts.
 
 ## Features
 
