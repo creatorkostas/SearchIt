@@ -213,14 +213,16 @@ impl Browser {
         }
     }
     fn create(&mut self, id: u64, container: &str, url: &str) -> Result<(), String> {
-        self.create_at(id, container, url, bounds(-2., -2., 1., 1.))
+        self.create_at(id, container, url, bounds(-2., -2., 1., 1.), "")
     }
+    /// `behind` is the address of the page an extension popup opens over.
     fn create_at(
         &mut self,
         id: u64,
         container: &str,
         url: &str,
         initial: Rect,
+        behind: &str,
     ) -> Result<(), String> {
         if !safe_name(container) || self.tabs.contains_key(&id) {
             return Err("Invalid tab or container".into());
@@ -271,6 +273,12 @@ impl Browser {
                 init.push_str(";\n");
                 init.push_str(include_str!("auto-reject.js"));
             }
+        }
+        let extension_popup = url.starts_with("chrome-extension://");
+        if extension_popup {
+            init.push_str(";\n");
+            init.push_str(include_str!("extension-popup.js").trim());
+            init.push_str(&format!("({})", json!(behind)));
         }
         let builder = WebViewBuilder::new_with_web_context(&mut context)
             .with_browser_extensions_enabled(self.site || (!agent && !self.private))
@@ -413,6 +421,9 @@ impl Browser {
         if !agent {
             native::keys(&view, self.proxy.clone()).map_err(|e| e.to_string())?;
             browser_process = native::watch_page(&view, id, self.proxy.clone()).map_err(|e| e.to_string())?;
+            if extension_popup {
+                native::watch_close(&view, id, self.proxy.clone()).map_err(|e| e.to_string())?;
+            }
             native::watch_downloads(&view, id, browser_process, self.proxy.clone()).map_err(|e| e.to_string())?;
             secure::watch(&view, id, attempt.clone(), self.proxy.clone())
                 .map_err(|e| e.to_string())?;
@@ -970,6 +981,7 @@ impl Browser {
                             container,
                             if page_url(url) || popup { url } else { "" },
                             bounds(rect[0], rect[1], rect[2], rect[3]),
+                            r[4].as_str().unwrap_or(""),
                         )?;
                     }
                     let t = self.tabs.get_mut(&i).ok_or("Missing tab")?;
@@ -1376,6 +1388,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // The built-in lists replaced the extension as the default. A profile from before that has no
     // "full" setting and moves over once. It keeps the folder that holds its sign-ins.
     let had = |k: &str| saved.as_ref().is_some_and(|s| s[k] == true);
+    // Settings → Labs. The browser process only reads this when it starts.
+    let software = saved.as_ref().is_some_and(|s| s["interfaceGpu"] == false);
     let ubo = flag("--ubo")
         || test_port.is_some()
         || !agent
@@ -1417,7 +1431,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let b = WebViewBuilder::new_with_web_context(&mut context)
             // This environment only draws our own HTML. It needs no network process or downloaded
             // components.
-            .with_additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI --enable-features=NetworkServiceInProcess2 --disable-component-update --disable-background-networking")
+            .with_additional_browser_args(format!(
+                "--disable-features=msWebOOUI,msPdfOOUI --enable-features=NetworkServiceInProcess2 --disable-component-update --disable-background-networking{}",
+                if software { " --disable-gpu" } else { "" }
+            ))
             .with_background_color(if window.theme() == Theme::Dark {
                 (32, 38, 40, 255)
             } else {

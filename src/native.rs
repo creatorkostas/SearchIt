@@ -1064,6 +1064,22 @@ pub fn hide_removed(view: &ICoreWebView2) -> windows_core::Result<()> {
     quiet(view, &script)
 }
 
+/// Reports an extension popup that closed itself, as most do once they are done.
+pub fn watch_close(
+    view: &WebView,
+    id: u64,
+    proxy: EventLoopProxy<Event>,
+) -> windows_core::Result<()> {
+    unsafe {
+        view.webview().add_WindowCloseRequested(
+            &WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
+                let _ = proxy.send_event(Event::Page(id, json!({"closed":true})));
+                Ok(())
+            })),
+            &mut 0,
+        )
+    }
+}
 // Everything the address bar and tab strip show about a live page.
 pub fn watch_page(
     view: &WebView,

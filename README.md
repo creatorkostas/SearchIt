@@ -174,6 +174,8 @@ Open **Menu → Browser tools**, or press **Ctrl+K** and type a tool name. The s
 
 Drag a split divider to resize panes, or focus it and use the arrow keys. Double-click to balance the divider. Use **Swap with next pane** in the split menu or a tab's context menu to rearrange pages. Each workspace remembers its proportions.
 
+**Settings → Labs** holds experiments. **Draw the interface with the GPU** is on by default. Turning it off saves graphics memory but uses more CPU for panels, and takes effect after a restart. Websites keep using the GPU.
+
 Hover over an inactive tab to preview it. SearchIt keeps up to twelve recent thumbnails in memory. Tabs without a captured frame show their title and status. Previews are disabled in private windows and can be turned off in **Settings → Appearance**.
 
 ## Passwords
