@@ -1,6 +1,6 @@
 [package]
 name = "searchit"
-version = "0.2.6"
+version = "0.2.7"
 edition = "2024"
 # Updates come from the releases of this repository.
 repository = "https://github.com/creatorkostas/SearchIt"

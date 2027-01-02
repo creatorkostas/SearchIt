@@ -310,6 +310,11 @@ impl Browser {
                 if unwanted {
                     return NewWindowResponse::Deny;
                 }
+                // Extension windows, such as a passkey prompt. Edge keeps pages away from the
+                // extension files that are not meant for them.
+                if !agent && s.starts_with("chrome-extension://") {
+                    return NewWindowResponse::Allow;
+                }
                 // Sign-in flows open sized popups and need window.opener to report back.
                 if !agent && features.size.is_some() && popup_policy.permits(&s) {
                     return NewWindowResponse::Allow;

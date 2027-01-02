@@ -345,6 +345,16 @@ pub fn store_updates(
                     }
                     return result;
                 }
+                // Extensions installed before the window shim get it and load again.
+                for id in &ids {
+                    let path = store.join(id);
+                    if crate::store::patch(&path) {
+                        installer.AddBrowserExtension(
+                            &HSTRING::from(path.as_path()),
+                            &ProfileAddBrowserExtensionCompletedHandler::create(Box::new(|_, _| Ok(()))),
+                        )?;
+                    }
+                }
                 if !ids.is_empty() {
                     std::thread::spawn(move || {
                         for id in ids {

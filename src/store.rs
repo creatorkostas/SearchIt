@@ -188,6 +188,39 @@ pub fn installed(store: &Path, id: &str) -> Option<Value> {
     serde_json::from_slice(&bytes).ok()
 }
 
+const WINDOWS_SHIM: &str = include_str!("extension-windows.js");
+
+/// Appends the window shim to the service worker in `dir`. True if the file changed.
+pub fn patch(dir: &Path) -> bool {
+    let Ok(raw) = fs::read(dir.join("manifest.json")) else {
+        return false;
+    };
+    let raw = raw.strip_prefix(&[239, 187, 191]).unwrap_or(&raw);
+    let Ok(manifest) = serde_json::from_slice::<Value>(raw) else {
+        return false;
+    };
+    let Some(worker) = manifest["background"]["service_worker"].as_str() else {
+        return false;
+    };
+    // The path comes from the extension, so it must stay inside its folder.
+    let worker = Path::new(worker.trim_start_matches('/'));
+    if !worker.components().all(|c| matches!(c, std::path::Component::Normal(_))) {
+        return false;
+    }
+    let worker = dir.join(worker);
+    let Ok(mut code) = fs::read_to_string(&worker) else {
+        return false;
+    };
+    // The web store ships LF. A checkout may have given the shim CRLF, which still matches itself.
+    if code.ends_with(WINDOWS_SHIM) {
+        return false;
+    }
+    // After the extension's own code, so a "use strict" at its top keeps working.
+    code.push_str("\n;\n");
+    code.push_str(WINDOWS_SHIM);
+    fs::write(worker, code).is_ok()
+}
+
 /// Only expose the popup declared by this extension, on its own origin.
 pub fn popup(id: &str, manifest: &Value) -> Option<String> {
     if !valid_id(id) {
@@ -326,6 +359,7 @@ pub fn download(profile: &Path, id: &str, major: u64) -> Result<Package, String>
     }
     manifest["key"] = Value::String(key);
     fs::write(path, manifest.to_string()).map_err(|e| e.to_string())?;
+    patch(dir.path());
     let permissions = access(&manifest);
     let mut name = manifest["name"].as_str().unwrap_or(id).to_string();
     if let Some(key) = name
@@ -378,6 +412,20 @@ pub fn download(profile: &Path, id: &str, major: u64) -> Result<Package, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn patches_the_service_worker_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = dir.path().join("manifest.json");
+        fs::write(&manifest, r#"{"background":{"service_worker":"b.js"}}"#).unwrap();
+        fs::write(dir.path().join("b.js"), "'use strict'").unwrap();
+        assert!(patch(dir.path()));
+        assert!(!patch(dir.path()));
+        let code = fs::read_to_string(dir.path().join("b.js")).unwrap();
+        assert!(code.starts_with("'use strict'") && code.ends_with(WINDOWS_SHIM));
+        fs::write(&manifest, r#"{"background":{"service_worker":"../b.js"}}"#).unwrap();
+        assert!(!patch(dir.path()));
+    }
 
     #[test]
     fn update_policy() {
