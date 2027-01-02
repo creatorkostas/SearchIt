@@ -1388,7 +1388,8 @@ let sleepToken=0
 function hibernate(t,automatic=false){
  if(t===active()||t.agent||t.id===recording?.id)return
  const detach=shown().includes(t)
- if(automatic&&detach)return
+ // Typed text that kept a hidden tab awake is still there until the tab is shown again.
+ if(automatic&&(detach||t.keptSince===idleSince(t)))return
  if(!living.has(t.id)){t.sleep=true;updateRow(t);save();return}
  const token=++sleepToken
  t.sleepRequest={token,automatic,url:t.url,detach,space:state.space}
@@ -1403,6 +1404,7 @@ function finishSleep(t,result){
  const p=result.position
  if(!p||![p.x,p.y,p.at,p.index].every(Number.isFinite)){
   if(!job.automatic)toast('Tab kept awake to protect unsaved work')
+  if(!shown().includes(t)){t.keptSince=idleSince(t);scheduleSleepCheck(1)}
   return
  }
  if(p.x||p.y||p.at)t.resume={url:t.url,x:p.x,y:p.y,at:p.at,index:p.index,video:p.video===true,duration:Number.isFinite(p.duration)?p.duration:0}
@@ -2348,6 +2350,11 @@ window.receive=([type,i,value,flag,extra,site])=>{
   return
  }
  if(type==='launch'){if(active().url||active().settings)fresh(i);else open(i);return}
+ if(type==='minimized'){
+  minimized=i
+  if(i){for(const t of shown())t.hiddenAt=Date.now();scheduleSleepCheck(PAUSE_AFTER+1)}
+  return
+ }
  if(type==='window'){paint($('max'),i?'restore':'max');$('max').title=i?'Restore':'Maximize';return}
  if(type==='profiles'){profiles=i;$('preferences').querySelector('[data-profiles]')?.replaceWith(importRow());layout();return}
  if(type==='key'){
@@ -2499,8 +2506,10 @@ setTimeout(refreshLists,15000);setInterval(refreshLists,36e5)
 // The choice happens in Windows Settings, so look again on return.
 onfocus=()=>{if(aboutOpen())send('about')}
 const idleSince=t=>Math.max(t.used||0,t.hiddenAt||0)
-const unused=(t,visible=shown(),now=Date.now())=>t!==peek&&!visible.includes(t)&&t.id!==recording?.id&&!t.agent&&!t.audio&&!t.mini&&!t.loading&&living.get(t.id)===t&&now-idleSince(t)>sleepDelay()&&!state.awake.includes(host(t.url))
-let sleepTimer,sleepAt=Infinity
+const unused=(t,visible=shown(),now=Date.now(),delay=sleepDelay())=>t!==peek&&!visible.includes(t)&&t.id!==recording?.id&&!t.agent&&!t.audio&&!t.mini&&!t.loading&&living.get(t.id)===t&&now-idleSince(t)>delay&&!state.awake.includes(host(t.url))
+let sleepTimer,sleepAt=Infinity,minimized=false
+// A page hidden this long keeps its state but stops running until it is shown again.
+const PAUSE_AFTER=5*60000
 function scheduleSleepCheck(ms=30000){
  if(!living.size||Date.now()+ms>=sleepAt)return
  clearTimeout(sleepTimer)
@@ -2514,11 +2523,15 @@ function sleepUnused(){
  const visible=shown(),now=Date.now()
  let nextCheck=Infinity
  for(const t of living.values()){
-  if(t===peek||visible.includes(t)||t.agent)continue
-  const left=idleSince(t)+state.minutes*60000-now
-  if(left<0&&unused(t,visible,now))hibernate(t,true)
+  const inView=visible.includes(t)
+  if(t===peek||inView&&!minimized||t.agent)continue
+  // The panes of a minimized window only pause.
+  const left=inView?Infinity:idleSince(t)+state.minutes*60000-now
+  const pause=idleSince(t)+PAUSE_AFTER-now
+  if(left<0&&t.keptSince!==idleSince(t)&&unused(t,visible,now))hibernate(t,true)
+  else if(pause<0&&unused(t,minimized?[]:visible,now,PAUSE_AFTER))send('suspend',{id:t.id})
   // Retry protected pages at the old interval. Leave future deadlines alone.
-  nextCheck=Math.min(nextCheck,left>0?left+1:30000)
+  nextCheck=Math.min(nextCheck,left<=0?30000:Math.min(left+1,pause>0?pause+1:PAUSE_AFTER))
  }
  if(Number.isFinite(nextCheck)){
   if(state.smartSleep&&now-pressureRequested>=25000){pressureRequested=now;send('memory')}

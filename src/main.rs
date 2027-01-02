@@ -1018,6 +1018,18 @@ impl Browser {
             }
             _ => {
                 if let Some(t) = self.tabs.get_mut(&id) {
+                    if op == "suspend" {
+                        // The layout may have shown the page since the shell asked.
+                        if (t.geometry.is_none() || self.minimized)
+                            && !desk.owns(id)
+                            && !native::downloading(Some(id))
+                        {
+                            native::suspend_hidden(&t.view);
+                        }
+                        return Ok(());
+                    }
+                    // A paused page cannot answer.
+                    native::resume(&t.view);
                     match op {
                         "open" => t.secure.aim(a["url"].as_str().unwrap_or("")),
                         "back" | "forward" | "reload" | "stop" => drop(t.secure.give_up()),
@@ -1196,8 +1208,9 @@ impl Browser {
 }
 // wry's defaults switch SmartScreen off and let sites play sound at once. Back and Forward reuse
 // the last two pages as they were. WebView2 would drop those, and its caches, whenever another window
-// becomes active, because it then acts as if memory ran out.
-const PAGE_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msWebView2SimulateMemoryPressureWhenInactive --enable-features=BackForwardCache,BackForwardCacheSize:cache_size/2/foreground_cache_size/2 --autoplay-policy=document-user-activation-required";
+// becomes active, because it then acts as if memory ran out. The size limits both the cached files
+// and the compiled scripts, which otherwise grow to several hundred megabytes each.
+const PAGE_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msWebView2SimulateMemoryPressureWhenInactive --enable-features=BackForwardCache,BackForwardCacheSize:cache_size/2/foreground_cache_size/2 --autoplay-policy=document-user-activation-required --disk-cache-size=134217728";
 fn page_folder(root: &std::path::Path, site: bool, container: &str) -> PathBuf {
     root.join(format!(
         "{}-{container}",
@@ -1402,7 +1415,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let mut context = WebContext::new(Some(root.join("shell")));
         let p = proxy.clone();
         let b = WebViewBuilder::new_with_web_context(&mut context)
-            .with_additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI")
+            // This environment only draws our own HTML. It needs no network process or downloaded
+            // components.
+            .with_additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI --enable-features=NetworkServiceInProcess2 --disable-component-update --disable-background-networking")
             .with_background_color(if window.theme() == Theme::Dark {
                 (32, 38, 40, 255)
             } else {
@@ -1531,7 +1546,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 &event,
                 Event::UserEvent(Cmd::Call(..) | Cmd::Loaded(..) | Cmd::Extension(..))
                     | Event::WindowEvent {
-                        event: WindowEvent::Focused(false),
+                        event: WindowEvent::Focused(false) | WindowEvent::Resized(_),
                         ..
                     }
             )
@@ -1601,6 +1616,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 let hidden = app.window.is_minimized();
                 if hidden != app.minimized && app.bar.is_some() {
                     app.minimized = hidden;
+                    app.emit(json!(["minimized", hidden]));
+                    if let Some(b) = &app.bar {
+                        native::low_memory(b, hidden);
+                    }
                     // Keep the logical layout while hidden. WebView2 otherwise
                     // keeps decoding muted autoplay and running animation frames.
                     // The desktop automation tab needs to stay interactive.

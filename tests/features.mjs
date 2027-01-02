@@ -82,7 +82,9 @@ async function main(){
   const asleep=n=>j(`!!state.tabs.find(t=>t.id===${n}).sleep`)
   await j('for(const t of state.tabs)if(t!==active())t.used=0;sleepUnused()')
   await until('plain tab sleeps',()=>asleep('plain'));await delay(300);ok('typed tab stays awake',!await asleep('typed'))
-  await form.js(`a.value=''`);await j('sleepUnused()');await until('emptied tab sleeps',()=>asleep('typed'))
+  // A hidden tab with typed text is paused, so it can only be emptied after it is shown again.
+  await j(`window.last=state.active;select(typed)`);await until('typed text kept',async()=>await form.js('a.value')==='half a letter')
+  await form.js(`a.value=''`);await j(`select(last);state.tabs.find(t=>t.id===typed).used=1;sleepUnused()`);await until('emptied tab sleeps',()=>asleep('typed'))
   // Restarted sessions keep the list
   await j('flush()');await delay(400)
  }finally{await a.stop()}

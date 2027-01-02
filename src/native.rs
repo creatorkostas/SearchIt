@@ -629,13 +629,6 @@ pub fn low_memory(view: &WebView, low: bool) {
 // A single trim per idle period. Keep the renderer alive and JavaScript running.
 // Windows can page these mappings back in on use. This does not reduce commit.
 pub fn release_idle_pages<'a>(views: impl Iterator<Item = &'a WebView>) {
-    use windows::Win32::{
-        Foundation::CloseHandle,
-        System::{
-            ProcessStatus::EmptyWorkingSet,
-            Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA},
-        },
-    };
     let mut ids = std::collections::HashSet::from([std::process::id()]);
     unsafe {
         for view in views {
@@ -661,16 +654,66 @@ pub fn release_idle_pages<'a>(views: impl Iterator<Item = &'a WebView>) {
                 }
             }
         }
-        for pid in ids {
-            if let Ok(handle) = OpenProcess(
-                PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION,
-                false,
-                pid,
-            ) {
-                let _ = EmptyWorkingSet(handle);
-                let _ = CloseHandle(handle);
-            }
+        ids.into_iter().for_each(trim);
+    }
+}
+fn trim(pid: u32) {
+    use windows::Win32::{
+        Foundation::CloseHandle,
+        System::{
+            ProcessStatus::EmptyWorkingSet,
+            Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA},
+        },
+    };
+    let access = PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION;
+    unsafe {
+        if let Ok(handle) = OpenProcess(access, false, pid) {
+            let _ = EmptyWorkingSet(handle);
+            let _ = CloseHandle(handle);
         }
+    }
+}
+
+/// Trims the renderers of one paused page. Within a second after pausing they collect garbage, which
+/// brings memory back that the low level had released. A renderer shared with a visible page soon maps its pages again.
+fn release_page(core: &ICoreWebView2_3) -> windows_core::Result<()> {
+    unsafe {
+        let mut page = 0;
+        core.cast::<ICoreWebView2_20>()?.FrameId(&mut page)?;
+        let env = core.Environment()?.cast::<ICoreWebView2Environment13>()?;
+        env.GetProcessExtendedInfos(&GetProcessExtendedInfosCompletedHandler::create(Box::new(
+            move |_, list| {
+                let Some(list) = list else { return Ok(()) };
+                let (mut count, mut pids) = (0, vec![]);
+                list.Count(&mut count)?;
+                for i in 0..count {
+                    let process = list.GetValueAtIndex(i)?;
+                    let frames = process.AssociatedFrameInfos()?.GetIterator()?;
+                    let mut more = BOOL::default();
+                    frames.HasCurrent(&mut more)?;
+                    while more.as_bool() {
+                        let mut frame = frames.GetCurrent()?.cast::<ICoreWebView2FrameInfo2>()?;
+                        while let Ok(parent) = frame.ParentFrameInfo() {
+                            frame = parent.cast()?;
+                        }
+                        let mut id = 0;
+                        frame.FrameId(&mut id)?;
+                        if id == page {
+                            let mut pid = 0;
+                            process.ProcessInfo()?.ProcessId(&mut pid)?;
+                            pids.push(pid as u32);
+                            break;
+                        }
+                        frames.MoveNext(&mut more)?;
+                    }
+                }
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    pids.into_iter().for_each(trim);
+                });
+                Ok(())
+            },
+        )))
     }
 }
 
@@ -678,7 +721,14 @@ pub fn suspend_hidden(view: &WebView) {
     unsafe {
         if let Ok(core) = view.webview().cast::<ICoreWebView2_3>() {
             let _ = view.set_visible(false);
-            let _ = core.TrySuspend(&TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(()))));
+            let page = core.clone();
+            let done = move |_, paused| {
+                if paused {
+                    let _ = release_page(&page);
+                }
+                Ok(())
+            };
+            let _ = core.TrySuspend(&TrySuspendCompletedHandler::create(Box::new(done)));
         }
     }
 }
